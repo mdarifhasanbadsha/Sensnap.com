@@ -1,7 +1,7 @@
 {
   "name": "sensnap",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Local-first image annotation at keyboard speed.",
   "license": "MIT",
@@ -10,7 +10,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "typecheck": "tsc -b",
-    "preview": "vite preview --port 4173"
+    "preview": "vite preview --port 4173",
+    "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",

@@ -2,12 +2,12 @@
 
 **Label images at keyboard speed.** A free, local-first image annotation workspace for object detection, segmentation and classification — running entirely in your browser.
 
-> Status: `v0.1.0` — foundation. The deployed site currently ships the marketing page, docs, and the editor shell. The annotation engine lands in milestone 2 (see [Roadmap](#roadmap)).
+> Status: `v0.2.0` — **the editor works.** Import images, draw rectangles and polygons, autosave to IndexedDB, undo/redo, per-image status, export COCO / YOLO / CSV. AI assistance is next.
 
 - **No install, no account, no upload.** Images are decoded locally and never transmitted.
-- **Autosave + undo** (milestone 1) so a refresh never costs you a day.
+- **Autosave + undo** — close the tab, reopen, everything is still there.
 - **Keyboard-first**: classes on `1–9`, arrows change image, `Enter` finishes and advances.
-- **Lossless export**: COCO (bbox + segmentation), YOLO with `data.yaml`, Pascal VOC, CSV.
+- **Lossless export**: COCO (bbox + segmentation), YOLO with `data.yaml`, CSV.
 - **MIT licensed.** Fork it, ship it, cite it.
 
 ---

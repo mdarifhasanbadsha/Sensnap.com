@@ -1,152 +1,400 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Canvas } from './Canvas'
+import { useEditor } from './useEditor'
+import { exportCoco, exportCsv, exportYolo } from './io/export'
+import type { ImageStatus, Point, Tool } from './types'
 
-type Label = { id: string; name: string; color: string }
-
-const LABELS: Label[] = [
-  { id: 'car', name: 'car', color: '#2af598' },
-  { id: 'person', name: 'person', color: '#009efd' },
-  { id: 'tree', name: 'tree', color: '#ffb21d' },
-]
-
-const SHORTCUTS: Array<[string, string]> = [
-  ['1–9', 'pick class'],
-  ['R / P', 'rectangle / polygon'],
-  ['← / →', 'previous / next image'],
-  ['Enter', 'mark done, next image'],
-  ['F', 'fit to window'],
-  ['Ctrl + Z', 'undo'],
-  ['?', 'this panel'],
+const STATUSES: Array<{ id: ImageStatus; label: string }> = [
+  { id: 'unlabeled', label: 'Unlabeled' },
+  { id: 'done', label: 'Done' },
+  { id: 'review', label: 'Review' },
+  { id: 'empty', label: 'Empty' },
 ]
 
 export function App() {
-  const [active, setActive] = useState<string>('car')
+  const ed = useEditor()
+  const [tool, setTool] = useState<Tool>('rect')
+  const [selected, setSelected] = useState<string | null>(null)
+  const [cursor, setCursor] = useState<Point | null>(null)
+  const [zoom, setZoom] = useState(1)
+  const [menu, setMenu] = useState(false)
+  const [newClass, setNewClass] = useState('')
+  const [fitSignal, setFitSignal] = useState(0)
+  const [dragging, setDragging] = useState(false)
   const [help, setHelp] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  const { doc, activeImage } = ed
+  const activeId = doc.activeId
+  const shapes = activeImage?.shapes ?? []
+
+  const gotoIndex = useCallback(
+    (index: number) => {
+      const next = doc.images[index]
+      if (next) {
+        ed.setActive(next.id)
+        setSelected(null)
+      }
+    },
+    [doc.images, ed],
+  )
+
+  const gotoNextUnlabeled = useCallback(() => {
+    const startIndex = doc.images.findIndex((i) => i.id === activeId)
+    const order = [...doc.images.slice(startIndex + 1), ...doc.images.slice(0, Math.max(0, startIndex + 1))]
+    const found = order.find((i) => i.shapes.length === 0 && i.status !== 'empty')
+    if (found) {
+      ed.setActive(found.id)
+      setSelected(null)
+    }
+  }, [doc.images, activeId, ed])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === '?') setHelp((v) => !v)
-      if (e.key === 'Escape') setHelp(false)
-      const n = Number(e.key)
-      if (n >= 1 && n <= LABELS.length) setActive(LABELS[n - 1].id)
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+
+      const mod = e.ctrlKey || e.metaKey
+
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) ed.redo()
+        else ed.undo()
+        return
+      }
+      if (e.key === '?') {
+        setHelp((v) => !v)
+        return
+      }
+      if (help && e.key === 'Escape') {
+        setHelp(false)
+        return
+      }
+
+      switch (e.key) {
+        case 'v':
+        case 'V':
+          setTool('select')
+          return
+        case 'r':
+        case 'R':
+          setTool('rect')
+          return
+        case 'p':
+        case 'P':
+          setTool('polygon')
+          return
+        case 'f':
+        case 'F':
+          setFitSignal((n) => n + 1)
+          return
+        case 'ArrowRight':
+          e.preventDefault()
+          gotoIndex(doc.images.findIndex((i) => i.id === activeId) + 1)
+          return
+        case 'ArrowLeft':
+          e.preventDefault()
+          gotoIndex(doc.images.findIndex((i) => i.id === activeId) - 1)
+          return
+        case 'Tab':
+          e.preventDefault()
+          gotoNextUnlabeled()
+          return
+        case 'Delete':
+        case 'Backspace':
+          if (selected) {
+            e.preventDefault()
+            ed.update((d) => {
+              const img = d.images.find((i) => i.id === d.activeId)
+              if (img) img.shapes = img.shapes.filter((s) => s.id !== selected)
+            })
+            setSelected(null)
+          }
+          return
+        case 'Enter': {
+          if (tool === 'polygon') return // handled by the canvas
+          const img = doc.images.find((i) => i.id === activeId)
+          if (!img) return
+          ed.update((d) => {
+            const target = d.images.find((i) => i.id === d.activeId)
+            if (target) target.status = target.shapes.length ? 'done' : 'empty'
+          })
+          const index = doc.images.findIndex((i) => i.id === activeId)
+          gotoIndex(index + 1)
+          return
+        }
+        default:
+          break
+      }
+
+      const num = Number(e.key)
+      if (num >= 1 && num <= 9) {
+        const cls = doc.classes[num - 1]
+        if (cls) ed.setActiveClass(cls.id)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [doc, activeId, selected, help, tool, ed, gotoIndex, gotoNextUnlabeled])
+
+  /* ---------------------------------------------------------------- file intake */
+
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragging(false)
+    if (e.dataTransfer.files?.length) await ed.addFiles(e.dataTransfer.files)
+  }
+
+  const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files?.length) await ed.addFiles(e.target.files)
+    e.target.value = ''
+  }
+
+  const progress = (() => {
+    if (!doc.images.length) return 0
+    const done = doc.images.filter((i) => i.status === 'done' || i.status === 'empty').length
+    return Math.round((done / doc.images.length) * 100)
+  })()
+
+  const index = doc.images.findIndex((i) => i.id === activeId)
+
+  /* -------------------------------------------------------------------- export */
+
+  const doExport = async (kind: 'coco' | 'yolo' | 'csv') => {
+    setMenu(false)
+    if (kind === 'coco') await exportCoco(doc)
+    if (kind === 'csv') exportCsv(doc)
+    if (kind === 'yolo') await exportYolo(doc, ed.getBlobById)
+  }
 
   return (
-    <div className="shell">
+    <div
+      className={dragging ? 'shell drag' : 'shell'}
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+    >
       <header className="topbar">
         <a className="brand" href="../">
           <span className="mark">S</span> Sensnap
         </a>
         <div className="sep" />
-        <button className="ghost">Actions ▾</button>
+        <div className="menu-wrap">
+          <button className="ghost" onClick={() => setMenu((v) => !v)}>
+            Actions ▾
+          </button>
+          {menu && (
+            <div className="menu" onMouseLeave={() => setMenu(false)}>
+              <button onClick={() => void doExport('coco')}>Export COCO JSON</button>
+              <button onClick={() => void doExport('yolo')}>Export YOLO (.zip)</button>
+              <button onClick={() => void doExport('csv')}>Export CSV</button>
+              <div className="menu-sep" />
+              <button onClick={() => fileInput.current?.click()}>Add images…</button>
+              <button
+                className="danger"
+                onClick={() => {
+                  setMenu(false)
+                  if (confirm('Delete this project and all its annotations?')) void ed.reset()
+                }}
+              >
+                Reset project
+              </button>
+            </div>
+          )}
+        </div>
         <div className="project">
           <span className="muted">Project</span>
-          <input defaultValue="untitled-dataset" spellCheck={false} />
+          <input
+            value={doc.name}
+            spellCheck={false}
+            onChange={(e) =>
+              ed.update((d) => {
+                d.name = e.target.value
+              }, false)
+            }
+          />
         </div>
         <div className="right">
-          <span className="pill">Autosave on</span>
-          <button className="primary">Export</button>
+          <span className={ed.saveState === 'saving' ? 'pill saving' : 'pill'}>
+            {ed.saveState === 'saving' ? 'Saving…' : ed.saveLabel ? `Saved ${ed.saveLabel}` : 'Autosave on'}
+          </span>
+          <button className="ghost" onClick={() => fileInput.current?.click()}>
+            Add images
+          </button>
+          <button className="primary" onClick={() => setMenu((v) => !v)}>
+            Export
+          </button>
         </div>
       </header>
 
       <div className="body">
         <aside className="rail">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className={i === 0 ? 'thumb active' : 'thumb'}>
-              <div className="thumb-art" />
+          <div className="rail-head">{doc.images.length} img</div>
+          {doc.images.map((img, i) => (
+            <div
+              key={img.id}
+              className={img.id === activeId ? 'thumb active' : 'thumb'}
+              onClick={() => {
+                ed.setActive(img.id)
+                setSelected(null)
+              }}
+            >
+              <img className="thumb-art" src={ed.thumbUrl(img.id)} alt="" draggable={false} />
               <span className="thumb-idx">{i + 1}</span>
+              <span className={`thumb-dot s-${img.status}`} />
             </div>
           ))}
-          <button className="add">+</button>
+          <button className="add" onClick={() => fileInput.current?.click()}>
+            +
+          </button>
         </aside>
 
         <main className="canvas-wrap">
           <div className="canvas-toolbar">
-            <button className="ghost">Select</button>
-            <button className="ghost">Rect</button>
-            <button className="ghost">Polygon</button>
-            <span className="zoom">100%</span>
+            {(['select', 'rect', 'polygon'] as Tool[]).map((t) => (
+              <button key={t} className={tool === t ? 'tool on' : 'tool'} onClick={() => setTool(t)}>
+                {t === 'select' ? 'Select (V)' : t === 'rect' ? 'Rect (R)' : 'Polygon (P)'}
+              </button>
+            ))}
+            <span className="spacer" />
+            <button className="ghost" onClick={() => setFitSignal((n) => n + 1)}>
+              Fit (F)
+            </button>
+            <span className="zoom">{Math.round(zoom * 100)}%</span>
           </div>
 
-          <svg className="canvas" viewBox="0 0 900 560" role="img" aria-label="Annotation canvas">
-            <defs>
-              <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#16202c" />
-                <stop offset="100%" stopColor="#0d1218" />
-              </linearGradient>
-            </defs>
-            <rect width="900" height="560" fill="url(#sky)" />
-            <rect y="400" width="900" height="160" fill="#101820" />
-            <circle cx="760" cy="110" r="46" fill="#1b2634" />
-
-            {/* rectangle annotation */}
-            <g>
-              <rect x="180" y="300" width="250" height="120" fill="rgba(42,245,152,0.10)" stroke="#2af598" strokeWidth="2" />
-              <rect x="172" y="292" width="8" height="8" fill="#2af598" />
-              <rect x="422" y="412" width="8" height="8" fill="#2af598" />
-              <text x="180" y="292" fill="#2af598" fontSize="13" fontFamily="ui-monospace, monospace">car</text>
-            </g>
-
-            {/* polygon annotation */}
-            <g>
-              <polygon
-                points="560,240 640,210 700,270 660,350 575,330"
-                fill="rgba(0,158,253,0.12)"
-                stroke="#009efd"
-                strokeWidth="2"
-              />
-              <text x="560" y="228" fill="#009efd" fontSize="13" fontFamily="ui-monospace, monospace">person</text>
-            </g>
-          </svg>
+          <Canvas
+            doc={doc}
+            image={ed.imageEl}
+            meta={activeImage}
+            tool={tool}
+            selectedId={selected}
+            onSelect={setSelected}
+            update={ed.update}
+            pushSnapshot={ed.pushSnapshot}
+            snapshot={ed.snapshot}
+            onCursor={setCursor}
+            onZoom={setZoom}
+            fitSignal={fitSignal}
+          />
 
           <div className="statusbar">
-            <span>image_0001.jpg · 1920 × 1080</span>
-            <span className="muted">x: 412, y: 287</span>
+            <span>{activeImage ? activeImage.fileName : 'no image'}</span>
+            {activeImage && (
+              <span className="muted">
+                {activeImage.width} × {activeImage.height}
+              </span>
+            )}
+            <span className="muted">{cursor ? `x: ${Math.round(cursor.x)}, y: ${Math.round(cursor.y)}` : '—'}</span>
             <span className="spacer" />
-            <span>1 / 1</span>
+            <span>
+              {doc.images.length ? index + 1 : 0} / {doc.images.length}
+            </span>
           </div>
         </main>
 
         <aside className="panel">
-          <div className="panel-head">Labels</div>
-          {LABELS.map((l, i) => (
-            <button
-              key={l.id}
-              className={active === l.id ? 'label active' : 'label'}
-              onClick={() => setActive(l.id)}
-            >
-              <span className="swatch" style={{ background: l.color }} />
-              <span className="name">{l.name}</span>
-              <span className="key">{i + 1}</span>
-            </button>
-          ))}
+          <div className="panel-head">
+            Classes <span className="muted">· {shapes.length} on this image</span>
+          </div>
+          <div className="class-list">
+            {doc.classes.map((c, i) => (
+              <div
+                key={c.id}
+                className={doc.activeClassId === c.id ? 'label active' : 'label'}
+                onClick={() => ed.setActiveClass(c.id)}
+              >
+                <span className="swatch" style={{ background: c.color }} />
+                <span className="name">{c.name}</span>
+                <span className="count">{doc.images.reduce((n, im) => n + im.shapes.filter((s) => s.classId === c.id).length, 0)}</span>
+                <span className="key">{i < 9 ? i + 1 : ''}</span>
+              </div>
+            ))}
+          </div>
+          <div className="class-add">
+            <input
+              placeholder="add class + Enter"
+              value={newClass}
+              onChange={(e) => setNewClass(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  ed.addClass(newClass)
+                  setNewClass('')
+                }
+              }}
+            />
+          </div>
+
           <div className="panel-foot">
             <span className="muted">Status</span>
             <div className="chips">
-              <span className="chip on">Unlabeled</span>
-              <span className="chip">Done</span>
-              <span className="chip">Review</span>
-              <span className="chip">Empty</span>
+              {STATUSES.map((s) => (
+                <button
+                  key={s.id}
+                  className={activeImage?.status === s.id ? 'chip on' : 'chip'}
+                  onClick={() => ed.setStatus(s.id)}
+                  disabled={!activeImage}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            <div className="progress">
+              <div className="bar">
+                <div className="fill" style={{ width: `${progress}%` }} />
+              </div>
+              <span className="muted">{progress}% complete</span>
             </div>
           </div>
         </aside>
       </div>
 
       <footer className="hintbar">
-        <span><kbd>?</kbd> shortcuts</span>
-        <span><kbd>←</kbd><kbd>→</kbd> images</span>
-        <span><kbd>1</kbd>–<kbd>3</kbd> class</span>
+        <span>
+          <kbd>1</kbd>–<kbd>9</kbd> class
+        </span>
+        <span>
+          <kbd>R</kbd> rect <kbd>P</kbd> polygon <kbd>V</kbd> select
+        </span>
+        <span>
+          <kbd>←</kbd>
+          <kbd>→</kbd> images
+        </span>
+        <span>
+          <kbd>Enter</kbd> done → next
+        </span>
+        <span>
+          <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo
+        </span>
         <span className="spacer" />
-        <span className="muted">v0.1.0 · local only · nothing uploaded</span>
+        <span className="muted">v0.2.0 · saved locally · nothing uploaded</span>
+        <button className="ghost tiny" onClick={() => setHelp(true)}>
+          ?
+        </button>
       </footer>
+
+      <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={onPick} />
+
+      {dragging && <div className="drop-overlay">Release to add images</div>}
 
       {help && (
         <div className="overlay" onClick={() => setHelp(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>Keyboard</h2>
-            {SHORTCUTS.map(([k, d]) => (
+            {[
+              ['1 – 9', 'select class'],
+              ['V / R / P', 'select / rectangle / polygon'],
+              ['← / →', 'previous / next image'],
+              ['Tab', 'next unlabeled image'],
+              ['Enter', 'close polygon · mark done → next'],
+              ['Del', 'delete selected shape'],
+              ['F', 'fit image to window'],
+              ['Ctrl + Z / Shift', 'undo / redo'],
+              ['?', 'this panel'],
+            ].map(([k, d]) => (
               <div className="row" key={k}>
                 <span className="keys">{k}</span>
                 <span>{d}</span>
