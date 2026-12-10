@@ -285,6 +285,49 @@ async function layoutPhase() {
     return { ok: r.scrollable && r.scrolled && r.btnVisible, ...r }
   }, 1280, 620)
 }
+
+async function zoomPhase() {
+  return withBrowser(async (cdp) => {
+    const r = await cdp.evaluate(`
+      ${PAGE_HELPERS}
+      const start = document.querySelector('.start');
+      await drop(start, [await file('big.png', 1600, 900, '#20344a')]);
+      await new Promise((res) => setTimeout(res, 400));
+      setText(document.querySelector('.class-text'), 'thing');
+      await new Promise((res) => setTimeout(res, 150));
+      document.querySelector('.start-btn').click();
+      await new Promise((res) => setTimeout(res, 1200));
+
+      const zoomEl = () => document.querySelector('.zoom').textContent;
+      const canvas = document.querySelector('canvas');
+      const rect = canvas.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      const wheel = (dy, n) => {
+        for (let i = 0; i < n; i++) {
+          canvas.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: dy, clientX: cx, clientY: cy }));
+        }
+      };
+
+      const fit = zoomEl();
+      wheel(120, 25);
+      await new Promise((res) => setTimeout(res, 60));
+      const afterOut = zoomEl();
+      wheel(-120, 60);
+      await new Promise((res) => setTimeout(res, 60));
+      const afterIn = zoomEl();
+
+      return { fit, afterOut, afterIn };
+    `)
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
+    writeFileSync('smoke-zoom.png', Buffer.from(shot.data, 'base64'))
+
+    const num = (s) => parseInt(String(s).replace('%', ''), 10)
+    return {
+      ok: num(r.afterOut) >= num(r.fit) - 1 && num(r.afterIn) === 150,
+      ...r,
+    }
+  })
+}
 const main = async () => {
   const detection = await detectionPhase()
   console.log('detection:', JSON.stringify(detection, null, 2))
@@ -295,7 +338,10 @@ const main = async () => {
   const layout = await layoutPhase()
   console.log('layout:', JSON.stringify(layout, null, 2))
 
-  const ok = detection.ok && classification.ok && layout.ok
+  const zoom = await zoomPhase()
+  console.log('zoom:', JSON.stringify(zoom, null, 2))
+
+  const ok = detection.ok && classification.ok && layout.ok && zoom.ok
   console.log(ok ? '\nPASS — detection + classification + autosave + reload.' : '\nFAIL — see values above.')
   process.exitCode = ok ? 0 : 1
 }

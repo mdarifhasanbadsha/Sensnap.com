@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   clampPoint,
+  clampView,
+  fitScale,
   fitView,
   hitShape,
   nearestCorner,
@@ -46,8 +48,6 @@ export function Canvas(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const drag = useRef<Drag>({ kind: 'none' })
   const dragSnapshot = useRef<Doc | null>(null)
-  const fittedFor = useRef<string | null>(null)
-  const lastFit = useRef({ w: 0, h: 0 })
   const userMoved = useRef(false)
 
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -78,24 +78,27 @@ export function Canvas(props: Props) {
     return () => ro.disconnect()
   }, [])
 
+  // A new image always starts fitted, even if the previous one was zoomed by hand.
+  useEffect(() => {
+    userMoved.current = false
+  }, [meta?.id])
+
   useEffect(() => {
     if (!image || !meta) return
     if (size.w < 40 || size.h < 40) return
-    const sameImage = fittedFor.current === meta.id
-    const sameSize =
-      Math.abs(size.w - lastFit.current.w) < 8 && Math.abs(size.h - lastFit.current.h) < 8
-    // Refit when the image changes, when the layout settles after mount, or on an explicit Fit.
-    if (sameImage && (sameSize || userMoved.current)) return
-    fittedFor.current = meta.id
-    lastFit.current = { w: size.w, h: size.h }
-    userMoved.current = false
+    // While the user has not zoomed by hand, keep the view fitted. This covers the
+    // first layout pass (canvas still 0×0 or tiny), panel resizes and image changes.
+    if (userMoved.current) {
+      // Layout changed while zoomed: re-clamp so no empty space appears at the edges.
+      setView((v) => clampView(v, image.naturalWidth, image.naturalHeight, size.w, size.h))
+      return
+    }
     setView(fitView(image.naturalWidth, image.naturalHeight, size.w, size.h))
   }, [image, meta, size])
 
   useEffect(() => {
     if (!image || !meta || size.w < 40 || size.h < 40) return
     userMoved.current = false
-    lastFit.current = { w: size.w, h: size.h }
     setView(fitView(image.naturalWidth, image.naturalHeight, size.w, size.h))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitSignal])
@@ -352,9 +355,18 @@ export function Canvas(props: Props) {
 
   const onWheel = (e: React.WheelEvent) => {
     e.preventDefault()
-    userMoved.current = true
+    if (!image || !meta) return
     const p = pointOf(e)
-    setView((v) => zoomAt(v, e.deltaY < 0 ? 1.12 : 1 / 1.12, p.x, p.y))
+    // 7 %-ish per mouse notch, finer for trackpad deltas; can never zoom out past fit.
+    const delta = Math.max(-120, Math.min(120, e.deltaY))
+    const factor = Math.exp(-delta * 0.0008)
+    userMoved.current = true
+    // Functional update: several wheel events can fire in one frame, and each must
+    // build on the previous scale instead of overwriting it with a stale value.
+    setView((v) => {
+      const floor = fitScale(image.naturalWidth, image.naturalHeight, size.w, size.h)
+      return zoomAt(v, factor, p.x, p.y, image.naturalWidth, image.naturalHeight, size.w, size.h, floor)
+    })
   }
 
   const onDoubleClick = () => {

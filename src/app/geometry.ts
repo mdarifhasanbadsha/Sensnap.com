@@ -2,17 +2,36 @@ import type { Point, Rect, Shape } from './types'
 
 export type View = { scale: number; tx: number; ty: number }
 
-export const MIN_SCALE = 0.05
-export const MAX_SCALE = 40
+/** Hard ceiling: the image never renders above 150 % of its natural size. */
+export const MAX_SCALE = 1.5
+/** Padding around the image when fitting (6 % of the shorter axis). */
+const FIT_PADDING = 0.94
+
+export function fitScale(imgW: number, imgH: number, cw: number, ch: number): number {
+  if (!imgW || !imgH || !cw || !ch) return 1
+  return Math.min(cw / imgW, ch / imgH, 1) * FIT_PADDING
+}
 
 export function fitView(imgW: number, imgH: number, cw: number, ch: number): View {
   if (!imgW || !imgH || !cw || !ch) return { scale: 1, tx: 0, ty: 0 }
-  const scale = Math.min(cw / imgW, ch / imgH, 1) * 0.94
+  const scale = fitScale(imgW, imgH, cw, ch)
   return {
     scale,
     tx: (cw - imgW * scale) / 2,
     ty: (ch - imgH * scale) / 2,
   }
+}
+
+/**
+ * Keeps the image inside the viewport: never shows the background past an edge,
+ * and centres the axis where the image is smaller than the canvas.
+ */
+export function clampView(v: View, imgW: number, imgH: number, cw: number, ch: number): View {
+  const w = imgW * v.scale
+  const h = imgH * v.scale
+  const tx = w <= cw ? (cw - w) / 2 : Math.min(0, Math.max(cw - w, v.tx))
+  const ty = h <= ch ? (ch - h) / 2 : Math.min(0, Math.max(ch - h, v.ty))
+  return { scale: v.scale, tx, ty }
 }
 
 export const toScreen = (v: View, p: Point): Point => ({
@@ -25,10 +44,23 @@ export const toImage = (v: View, x: number, y: number): Point => ({
   y: (y - v.ty) / v.scale,
 })
 
-export function zoomAt(v: View, factor: number, cx: number, cy: number): View {
-  const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, v.scale * factor))
+/** Zoom around a canvas point, bounded by the fit scale (floor) and MAX_SCALE (ceiling). */
+export function zoomAt(
+  v: View,
+  factor: number,
+  cx: number,
+  cy: number,
+  imgW: number,
+  imgH: number,
+  cw: number,
+  ch: number,
+  minScale: number,
+): View {
+  const scale = Math.min(MAX_SCALE, Math.max(minScale, v.scale * factor))
+  if (Math.abs(scale - v.scale) < 1e-6) return v
   const k = scale / v.scale
-  return { scale, tx: cx - (cx - v.tx) * k, ty: cy - (cy - v.ty) * k }
+  const next = { scale, tx: cx - (cx - v.tx) * k, ty: cy - (cy - v.ty) * k }
+  return clampView(next, imgW, imgH, cw, ch)
 }
 
 export function rectFromCorners(a: Point, b: Point): Rect {
