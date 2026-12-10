@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import {
+  ZOOM_STEP,
   clampPoint,
   clampView,
   fitScale,
@@ -12,11 +13,17 @@ import {
   rectFromCorners,
   toImage,
   toScreen,
-  zoomAt,
+  zoomView,
   type View,
 } from './geometry'
 import type { Doc, ImageMeta, Point, Rect, Shape, Tool } from './types'
 import { uid } from './types'
+
+export type CanvasHandle = {
+  zoomIn: () => void
+  zoomOut: () => void
+  fit: () => void
+}
 
 type Props = {
   doc: Doc
@@ -29,8 +36,7 @@ type Props = {
   pushSnapshot: (snap: Doc) => void
   snapshot: () => Doc
   onCursor: (p: Point | null) => void
-  onZoom: (scale: number) => void
-  fitSignal: number
+  onZoom: (zoom: number) => void
 }
 
 type Drag =
@@ -41,31 +47,31 @@ type Drag =
   | { kind: 'vertex'; id: string; index: number }
 
 const HANDLE = 7
+const WHEEL_STEP_THRESHOLD = 40
 
-export function Canvas(props: Props) {
-  const { doc, image, meta, tool, selectedId, onSelect, update, pushSnapshot, snapshot, onCursor, onZoom, fitSignal } = props
+export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref) {
+  const { doc, image, meta, tool, selectedId, onSelect, update, pushSnapshot, snapshot, onCursor, onZoom } = props
+
   const hostRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const drag = useRef<Drag>({ kind: 'none' })
   const dragSnapshot = useRef<Doc | null>(null)
-  const userMoved = useRef(false)
+  const wheelAcc = useRef(0)
 
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [view, setView] = useState<View>({ scale: 1, tx: 0, ty: 0 })
   const [draftRect, setDraftRect] = useState<Rect | null>(null)
   const [draftPoly, setDraftPoly] = useState<Point[]>([])
   const [hover, setHover] = useState(false)
+  const [tagMenu, setTagMenu] = useState<{ id: string; x: number; y: number } | null>(null)
 
-  const classColor = useCallback(
-    (id: string) => doc.classes.find((c) => c.id === id)?.color ?? '#ffffff',
-    [doc.classes],
-  )
-  const className = useCallback(
-    (id: string) => doc.classes.find((c) => c.id === id)?.name ?? '',
-    [doc.classes],
-  )
+  const colorOf = useCallback((id: string) => doc.classes.find((c) => c.id === id)?.color ?? '#ffffff', [doc.classes])
+  const nameOf = useCallback((id: string) => doc.classes.find((c) => c.id === id)?.name ?? '', [doc.classes])
 
-  /* ------------------------------------------------------------------ geometry */
+  const base = meta && size.w > 0 ? fitScale(meta.width, meta.height, size.w, size.h) : 1
+  const zoom = base > 0 ? view.scale / base : 1
+
+  /* ------------------------------------------------------------------ layout */
 
   useLayoutEffect(() => {
     const el = hostRef.current
@@ -78,34 +84,49 @@ export function Canvas(props: Props) {
     return () => ro.disconnect()
   }, [])
 
-  // A new image always starts fitted, even if the previous one was zoomed by hand.
-  useEffect(() => {
-    userMoved.current = false
-  }, [meta?.id])
+  /* -------------------------------------------------------------------- zoom */
 
-  useEffect(() => {
-    if (!image || !meta) return
-    if (size.w < 40 || size.h < 40) return
-    // While the user has not zoomed by hand, keep the view fitted. This covers the
-    // first layout pass (canvas still 0×0 or tiny), panel resizes and image changes.
-    if (userMoved.current) {
-      // Layout changed while zoomed: re-clamp so no empty space appears at the edges.
-      setView((v) => clampView(v, image.naturalWidth, image.naturalHeight, size.w, size.h))
-      return
-    }
+  const applyFit = useCallback(() => {
+    if (!image || !meta || size.w < 40 || size.h < 40) return
     setView(fitView(image.naturalWidth, image.naturalHeight, size.w, size.h))
   }, [image, meta, size])
 
+  // New image, or a settled layout, always starts fitted.
   useEffect(() => {
-    if (!image || !meta || size.w < 40 || size.h < 40) return
-    userMoved.current = false
-    setView(fitView(image.naturalWidth, image.naturalHeight, size.w, size.h))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitSignal])
+    applyFit()
+  }, [applyFit, meta?.id])
 
   useEffect(() => {
-    onZoom(view.scale)
-  }, [view.scale, onZoom])
+    if (!image || !meta || size.w < 40 || size.h < 40) return
+    setView((v) => clampView(v, image.naturalWidth, image.naturalHeight, size.w, size.h))
+  }, [size, image, meta])
+
+  useEffect(() => {
+    onZoom(zoom)
+  }, [zoom, onZoom])
+
+  // Relative zoom: several wheel events can land in one frame, so each step reads the
+  // latest view from the updater instead of a possibly stale render value.
+  const zoomStep = useCallback(
+    (steps: number, ax: number, ay: number) => {
+      if (!image || !meta || size.w < 40 || size.h < 40) return
+      setView((v) => {
+        const currentZoom = base > 0 ? v.scale / base : 1
+        return zoomView(currentZoom + steps, base, ax, ay, v, image.naturalWidth, image.naturalHeight, size.w, size.h)
+      })
+    },
+    [image, meta, size, base],
+  )
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      zoomIn: () => zoomStep(ZOOM_STEP, size.w / 2, size.h / 2),
+      zoomOut: () => zoomStep(-ZOOM_STEP, size.w / 2, size.h / 2),
+      fit: () => applyFit(),
+    }),
+    [zoomStep, applyFit, size],
+  )
 
   /* -------------------------------------------------------------------- render */
 
@@ -120,17 +141,15 @@ export function Canvas(props: Props) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, size.w, size.h)
 
-    // image
     if (image) {
       ctx.imageSmoothingEnabled = view.scale < 2
       ctx.drawImage(image, view.tx, view.ty, image.naturalWidth * view.scale, image.naturalHeight * view.scale)
     }
 
     const shapes = meta?.shapes ?? []
-    const zoomScale = Math.max(0.6, Math.min(1, 1 / Math.sqrt(view.scale)))
 
     for (const s of shapes) {
-      const color = classColor(s.classId)
+      const color = colorOf(s.classId)
       const isSelected = s.id === selectedId
       ctx.save()
       ctx.lineWidth = isSelected ? 2.5 : 2
@@ -142,7 +161,6 @@ export function Canvas(props: Props) {
         const a = toScreen(view, { x: s.rect.x, y: s.rect.y })
         ctx.fillRect(a.x, a.y, s.rect.w * view.scale, s.rect.h * view.scale)
         ctx.strokeRect(a.x, a.y, s.rect.w * view.scale, s.rect.h * view.scale)
-        drawLabel(ctx, className(s.classId), a.x, a.y, color, zoomScale)
         if (isSelected) {
           ctx.setLineDash([4, 3])
           ctx.strokeRect(a.x - 3, a.y - 3, s.rect.w * view.scale + 6, s.rect.h * view.scale + 6)
@@ -164,8 +182,6 @@ export function Canvas(props: Props) {
         ctx.closePath()
         ctx.fill()
         ctx.stroke()
-        const first = toScreen(view, s.points[0])
-        drawLabel(ctx, className(s.classId), first.x, first.y, color, zoomScale)
         if (isSelected) {
           ctx.fillStyle = '#0a0c10'
           for (const p of s.points) {
@@ -178,7 +194,6 @@ export function Canvas(props: Props) {
       ctx.restore()
     }
 
-    // drafts
     ctx.save()
     ctx.strokeStyle = '#ffffff'
     ctx.setLineDash([5, 4])
@@ -202,7 +217,7 @@ export function Canvas(props: Props) {
       }
     }
     ctx.restore()
-  }, [doc, meta, image, view, size, selectedId, draftRect, draftPoly, classColor, className])
+  }, [doc, meta, image, view, size, selectedId, draftRect, draftPoly, colorOf, nameOf, zoom])
 
   /* ------------------------------------------------------------------- pointer */
 
@@ -220,6 +235,7 @@ export function Canvas(props: Props) {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (!meta) return
+    setTagMenu(null)
     const p = imgPoint(e)
     try {
       canvasRef.current?.setPointerCapture(e.pointerId)
@@ -240,7 +256,6 @@ export function Canvas(props: Props) {
       return
     }
 
-    // select tool
     const selected = meta.shapes.find((s) => s.id === selectedId)
     if (selected?.type === 'rect' && selected.rect) {
       const corner = nearestCorner(selected.rect, p, tol)
@@ -326,7 +341,6 @@ export function Canvas(props: Props) {
       dragSnapshot.current = null
     }
     drag.current = { kind: 'none' }
-    canvasRef.current?.releasePointerCapture?.(1)
   }
 
   const closePolygon = useCallback(() => {
@@ -357,24 +371,14 @@ export function Canvas(props: Props) {
     e.preventDefault()
     if (!image || !meta) return
     const p = pointOf(e)
-    // 7 %-ish per mouse notch, finer for trackpad deltas; can never zoom out past fit.
-    const delta = Math.max(-120, Math.min(120, e.deltaY))
-    const factor = Math.exp(-delta * 0.0008)
-    userMoved.current = true
-    // Functional update: several wheel events can fire in one frame, and each must
-    // build on the previous scale instead of overwriting it with a stale value.
-    setView((v) => {
-      const floor = fitScale(image.naturalWidth, image.naturalHeight, size.w, size.h)
-      return zoomAt(v, factor, p.x, p.y, image.naturalWidth, image.naturalHeight, size.w, size.h, floor)
-    })
+    wheelAcc.current += e.deltaY
+    if (Math.abs(wheelAcc.current) < WHEEL_STEP_THRESHOLD) return
+    const direction = wheelAcc.current > 0 ? -1 : 1
+    wheelAcc.current = 0
+    zoomStep(direction * ZOOM_STEP, p.x, p.y)
   }
 
-  const onDoubleClick = () => {
-    if (tool === 'polygon' && draftPoly.length >= 3) closePolygon()
-  }
-
-  // React attaches wheel listeners as passive, so preventDefault() there cannot stop
-  // the browser's own Ctrl+wheel page zoom. A manual non-passive listener can.
+  // React wheel listeners are passive; this non-passive one stops browser page zoom.
   useEffect(() => {
     const el = canvasRef.current
     if (!el) return
@@ -385,7 +389,22 @@ export function Canvas(props: Props) {
     return () => el.removeEventListener('wheel', stopBrowserZoom)
   }, [])
 
-  /* --------------------------------------------------------------------- view */
+  const onDoubleClick = () => {
+    if (tool === 'polygon' && draftPoly.length >= 3) closePolygon()
+  }
+
+  useEffect(() => {
+    if (!tagMenu) return
+    const close = () => setTagMenu(null)
+    window.addEventListener('pointerdown', close)
+    return () => window.removeEventListener('pointerdown', close)
+  }, [tagMenu])
+
+  const tags = (meta?.shapes ?? []).map((s) => {
+    const anchor = s.type === 'rect' && s.rect ? { x: s.rect.x, y: s.rect.y } : s.points?.[0] ?? { x: 0, y: 0 }
+    const p = toScreen(view, anchor)
+    return { shape: s, x: p.x, y: p.y - 18, color: colorOf(s.classId), name: nameOf(s.classId) }
+  })
 
   return (
     <div
@@ -406,6 +425,56 @@ export function Canvas(props: Props) {
         onDoubleClick={onDoubleClick}
         onContextMenu={(e) => e.preventDefault()}
       />
+
+      <div className="tag-layer">
+        {tags.map((t) => (
+          <button
+            key={t.shape.id}
+            className={t.shape.id === selectedId ? 'shape-tag on' : 'shape-tag'}
+            style={{ left: t.x, top: t.y, background: t.color }}
+            onPointerDown={(e) => {
+              e.stopPropagation()
+              onSelect(t.shape.id)
+              setTagMenu({ id: t.shape.id, x: t.x, y: t.y + 16 })
+            }}
+            title="Change label"
+          >
+            {t.name || 'unlabeled'}
+            <span className="tag-caret">▾</span>
+          </button>
+        ))}
+      </div>
+
+      {tagMenu && (
+        <div
+          className="tag-menu"
+          style={{
+            left: Math.min(tagMenu.x, Math.max(8, size.w - 190)),
+            top: Math.min(tagMenu.y, Math.max(8, size.h - 40 - doc.classes.length * 30)),
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {doc.classes.map((c, i) => (
+            <button
+              key={c.id}
+              className="tag-option"
+              onClick={() => {
+                update((doc2) => {
+                  const img = doc2.images.find((i2) => i2.id === doc2.activeId)
+                  const s = img?.shapes.find((x) => x.id === tagMenu.id)
+                  if (s) s.classId = c.id
+                })
+                setTagMenu(null)
+              }}
+            >
+              <span className="swatch" style={{ background: c.color }} />
+              {c.name}
+              <kbd>{i < 9 ? i + 1 : ''}</kbd>
+            </button>
+          ))}
+        </div>
+      )}
+
       {!meta && (
         <div className="canvas-empty">
           <div className="empty-card">
@@ -416,11 +485,13 @@ export function Canvas(props: Props) {
         </div>
       )}
       {tool === 'polygon' && draftPoly.length > 0 && (
-        <div className="canvas-tip">Click to add points · <b>Enter</b> to close · <b>Esc</b> to cancel</div>
+        <div className="canvas-tip">
+          Click to add points · <b>Enter</b> to close · <b>Esc</b> to cancel
+        </div>
       )}
     </div>
   )
-}
+})
 
 function near(a: Point, b: Point, tol: number) {
   return Math.hypot(a.x - b.x, a.y - b.y) <= tol
@@ -433,31 +504,4 @@ function hexA(hex: string, alpha: number): string {
   const g = (n >> 8) & 255
   const b = n & 255
   return `rgba(${r},${g},${b},${alpha})`
-}
-
-function drawLabel(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, scale: number) {
-  if (!text) return
-  ctx.save()
-  ctx.font = `${Math.round(11 * scale)}px ui-monospace, Menlo, monospace`
-  const w = ctx.measureText(text).width + 10
-  const h = 15 * scale
-  ctx.fillStyle = color
-  ctx.globalAlpha = 0.92
-  roundRect(ctx, x, y - h, w, h, 3)
-  ctx.fill()
-  ctx.globalAlpha = 1
-  ctx.fillStyle = '#04110c'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(text, x + 5, y - h / 2)
-  ctx.restore()
-}
-
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.arcTo(x + w, y, x + w, y + h, r)
-  ctx.arcTo(x + w, y + h, x, y + h, r)
-  ctx.arcTo(x, y + h, x, y, r)
-  ctx.arcTo(x, y, x + w, y, r)
-  ctx.closePath()
 }

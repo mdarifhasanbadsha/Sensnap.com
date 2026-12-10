@@ -2,8 +2,10 @@ import type { Point, Rect, Shape } from './types'
 
 export type View = { scale: number; tx: number; ty: number }
 
-/** Hard ceiling: the image never renders above 150 % of its natural size. */
-export const MAX_SCALE = 1.5
+/** Zoom is relative to the fitted view: 1 = fit, 4 = 400 % of fit (same as make-sense). */
+export const MIN_ZOOM = 1
+export const MAX_ZOOM = 4
+export const ZOOM_STEP = 0.1
 /** Padding around the image when fitting (6 % of the shorter axis). */
 const FIT_PADDING = 0.94
 
@@ -44,22 +46,26 @@ export const toImage = (v: View, x: number, y: number): Point => ({
   y: (y - v.ty) / v.scale,
 })
 
-/** Zoom around a canvas point, bounded by the fit scale (floor) and MAX_SCALE (ceiling). */
-export function zoomAt(
+/**
+ * Zooms so that `zoom` is a multiplier on the fitted view (make-sense semantics:
+ * 1 = fit, 4 = 400 % of fit). Anchored on a canvas point, then clamped to the image.
+ */
+export function zoomView(
+  zoom: number,
+  base: number,
+  anchorX: number,
+  anchorY: number,
   v: View,
-  factor: number,
-  cx: number,
-  cy: number,
   imgW: number,
   imgH: number,
   cw: number,
   ch: number,
-  minScale: number,
 ): View {
-  const scale = Math.min(MAX_SCALE, Math.max(minScale, v.scale * factor))
+  const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
+  const scale = base * nextZoom
   if (Math.abs(scale - v.scale) < 1e-6) return v
   const k = scale / v.scale
-  const next = { scale, tx: cx - (cx - v.tx) * k, ty: cy - (cy - v.ty) * k }
+  const next = { scale, tx: anchorX - (anchorX - v.tx) * k, ty: anchorY - (anchorY - v.ty) * k }
   return clampView(next, imgW, imgH, cw, ch)
 }
 

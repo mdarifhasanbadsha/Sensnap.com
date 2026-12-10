@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Canvas } from './Canvas'
+import { Canvas, type CanvasHandle } from './Canvas'
 import { StartScreen } from './StartScreen'
 import { useBlockBrowserZoom } from './useBlockBrowserZoom'
 import { useEditor } from './useEditor'
@@ -22,7 +22,7 @@ export function App() {
   const [zoom, setZoom] = useState(1)
   const [menu, setMenu] = useState(false)
   const [newClass, setNewClass] = useState('')
-  const [fitSignal, setFitSignal] = useState(0)
+  const canvasRef = useRef<CanvasHandle>(null)
   const [dragging, setDragging] = useState(false)
   const [help, setHelp] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -60,6 +60,17 @@ export function App() {
 
       const mod = e.ctrlKey || e.metaKey
 
+      if (mod && (e.key === '+' || e.key === '=')) {
+        e.preventDefault()
+        canvasRef.current?.zoomIn()
+        return
+      }
+      if (mod && (e.key === '-' || e.key === '_')) {
+        e.preventDefault()
+        canvasRef.current?.zoomOut()
+        return
+      }
+
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault()
         if (e.shiftKey) ed.redo()
@@ -90,7 +101,7 @@ export function App() {
           return
         case 'f':
         case 'F':
-          setFitSignal((n) => n + 1)
+          canvasRef.current?.fit()
           return
         case 'ArrowRight':
           e.preventDefault()
@@ -280,10 +291,18 @@ export function App() {
               ))
             )}
             <span className="spacer" />
-            <button className="ghost" onClick={() => setFitSignal((n) => n + 1)}>
+            <button className="ghost" onClick={() => canvasRef.current?.fit()}>
               Fit (F)
             </button>
-            <span className="zoom">{Math.round(zoom * 100)}%</span>
+            <div className="zoombox">
+              <button className="zbtn" onClick={() => canvasRef.current?.zoomOut()} title="Zoom out (Ctrl −)">
+                −
+              </button>
+              <span className="zoom">{Math.round(zoom * 100)}%</span>
+              <button className="zbtn" onClick={() => canvasRef.current?.zoomIn()} title="Zoom in (Ctrl +)">
+                +
+              </button>
+            </div>
           </div>
 
           <Canvas
@@ -298,8 +317,27 @@ export function App() {
             snapshot={ed.snapshot}
             onCursor={setCursor}
             onZoom={setZoom}
-            fitSignal={fitSignal}
+            ref={canvasRef}
           />
+
+          <button
+            className="nav-arrow left"
+            onClick={() => gotoIndex(index - 1)}
+            disabled={index <= 0}
+            title="Previous image (←)"
+            aria-label="Previous image"
+          >
+            ‹
+          </button>
+          <button
+            className="nav-arrow right"
+            onClick={() => gotoIndex(index + 1)}
+            disabled={index < 0 || index >= doc.images.length - 1}
+            title="Next image (→)"
+            aria-label="Next image"
+          >
+            ›
+          </button>
 
           <div className="statusbar">
             <span>{activeImage ? activeImage.fileName : 'no image'}</span>

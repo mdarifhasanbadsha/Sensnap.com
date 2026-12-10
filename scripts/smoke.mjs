@@ -176,6 +176,21 @@ async function detectionPhase() {
       return { countBadge: document.querySelector('.label .count')?.textContent ?? null };
     `)
 
+    const retagged = await cdp.evaluate(`
+      const tag = document.querySelector('.shape-tag');
+      if (!tag) return { error: 'no tag' };
+      tag.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 2 }));
+      await new Promise((r) => setTimeout(r, 250));
+      const menu = document.querySelector('.tag-menu');
+      const options = menu ? menu.querySelectorAll('.tag-option') : [];
+      if (options.length < 2) return { error: 'menu missing', found: options.length };
+      options[1].click();
+      await new Promise((r) => setTimeout(r, 300));
+      const counts = [...document.querySelectorAll('.class-list .label')].map((el) => el.querySelector('.count').textContent);
+      const tagText = document.querySelector('.shape-tag')?.textContent ?? null;
+      return { counts, tagText };
+    `)
+
     await sleep(900)
     const persisted = await cdp.evaluate(`
       const doc = await new Promise((res) => {
@@ -195,9 +210,12 @@ async function detectionPhase() {
     await reloaded
     await sleep(2200)
     const after = await cdp.evaluate(`
+      const counts = [...document.querySelectorAll('.class-list .label')].map((el) => Number(el.querySelector('.count').textContent));
       return {
         thumbs: document.querySelectorAll('.thumb').length,
-        countBadge: document.querySelector('.label .count')?.textContent ?? null,
+        counts,
+        total: counts.reduce((a, b) => a + b, 0),
+        tags: document.querySelectorAll('.shape-tag').length,
         zoom: document.querySelector('.zoom')?.textContent ?? null,
       };
     `)
@@ -206,13 +224,16 @@ async function detectionPhase() {
     writeFileSync('smoke-detection.png', Buffer.from(shot.data, 'base64'))
 
     return {
+      retagged,
       ok:
+        retagged.tagText?.includes('person') &&
         imported.thumbs === 2 &&
         imported.classes === 2 &&
         drawn.countBadge === '1' &&
         persisted.shapes === 1 &&
         after.thumbs === 2 &&
-        after.countBadge === '1',
+        after.total === 1 &&
+        after.tags === 1,
       imported,
       drawn,
       persisted,
@@ -323,7 +344,7 @@ async function zoomPhase() {
 
     const num = (s) => parseInt(String(s).replace('%', ''), 10)
     return {
-      ok: num(r.afterOut) >= num(r.fit) - 1 && num(r.afterIn) === 150,
+      ok: num(r.fit) === 100 && num(r.afterOut) === 100 && num(r.afterIn) === 400,
       ...r,
     }
   })
