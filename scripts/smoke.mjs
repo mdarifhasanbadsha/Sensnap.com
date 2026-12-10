@@ -1,8 +1,10 @@
 /**
  * Local smoke test: drives the built editor in headless Edge over CDP.
- *   npm run build && npm run preview      (in one terminal)
- *   node scripts/smoke.mjs               (in another)
- * Verifies: image import, rectangle drawing, autosave, and reload persistence.
+ *   npm run build && npm run preview      (terminal 1)
+ *   node scripts/smoke.mjs                (terminal 2)
+ *
+ * Phase 1 (detection): drop images → name classes → start → draw a box → autosave → reload.
+ * Phase 2 (classification): fresh profile → pick classification → start → tag → status becomes done.
  */
 import { spawn } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
@@ -15,7 +17,7 @@ const PORT = 9222
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function waitForJsonEndpoint() {
+async function waitForEndpoint() {
   for (let i = 0; i < 60; i++) {
     try {
       const res = await fetch(`http://127.0.0.1:${PORT}/json/list`)
@@ -85,20 +87,30 @@ class CDP {
   }
 }
 
-const PAGE_SETUP = `
+const PAGE_HELPERS = `
   const png = (w, h, color) => new Promise((resolve) => {
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
     const x = c.getContext('2d');
     x.fillStyle = color; x.fillRect(0, 0, w, h);
     x.fillStyle = '#ffffff'; x.fillRect(w * 0.15, h * 0.15, w * 0.35, h * 0.35);
-    x.fillStyle = '#00d4bb'; x.beginPath(); x.arc(w * 0.7, h * 0.65, Math.min(w, h) * 0.16, 0, Math.PI * 2); x.fill();
     c.toBlob((b) => resolve(b), 'image/png');
   });
   const file = async (name, w, h, color) => new File([await png(w, h, color)], name, { type: 'image/png' });
+  const setText = (el, value) => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const drop = async (target, files) => {
+    const dt = new DataTransfer();
+    for (const f of files) dt.items.add(f);
+    target.dispatchEvent(new DragEvent('dragover', { bubbles: true, dataTransfer: dt }));
+    target.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: dt }));
+  };
 `
 
-const main = async () => {
+async function withBrowser(fn) {
   const profile = mkdtempSync(join(tmpdir(), 'sensnap-smoke-'))
   const edge = spawn(
     EDGE,
@@ -113,97 +125,16 @@ const main = async () => {
     ],
     { stdio: 'ignore' },
   )
-
   let cdp
   try {
-    cdp = await CDP.connect(await waitForJsonEndpoint())
+    cdp = await CDP.connect(await waitForEndpoint())
     await cdp.send('Page.enable')
     await cdp.send('Runtime.enable')
-
     const loaded = cdp.once('Page.loadEventFired')
     await cdp.send('Page.navigate', { url: URL_BASE })
     await loaded
-    await sleep(700)
-
-    // 1. import two synthetic images through a real drop event
-    const imported = await cdp.evaluate(`
-      ${PAGE_SETUP}
-      const dt = new DataTransfer();
-      dt.items.add(await file('a.png', 900, 640, '#1d3557'));
-      dt.items.add(await file('b.png', 700, 500, '#3d2b56'));
-      const shell = document.querySelector('.shell');
-      shell.dispatchEvent(new DragEvent('dragover', { bubbles: true, dataTransfer: dt }));
-      shell.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: dt }));
-      await new Promise((r) => setTimeout(r, 1200));
-      return { thumbs: document.querySelectorAll('.thumb').length };
-    `)
-    console.log('import:', imported)
-
-    // 2. draw a rectangle with pointer events
-    const drawn = await cdp.evaluate(`
-      const canvas = document.querySelector('canvas');
-      const r = canvas.getBoundingClientRect();
-      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-      const o = (x, y, buttons = 1) => ({ bubbles: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons });
-      canvas.dispatchEvent(new PointerEvent('pointerdown', o(cx - 120, cy - 80)));
-      canvas.dispatchEvent(new PointerEvent('pointermove', o(cx + 80, cy + 60)));
-      canvas.dispatchEvent(new PointerEvent('pointerup', o(cx + 80, cy + 60, 0)));
-      await new Promise((r) => setTimeout(r, 200));
-      const badge = document.querySelector('.label .count');
-      return { countBadge: badge ? badge.textContent : null };
-    `)
-    console.log('draw:', drawn)
-
-    // 3. wait for autosave, then read IndexedDB
-    await sleep(900)
-    const persisted = await cdp.evaluate(`
-      const doc = await new Promise((res) => {
-        const req = indexedDB.open('sensnap');
-        req.onsuccess = () => {
-          const db = req.result;
-          const g = db.transaction('doc', 'readonly').objectStore('doc').get('current');
-          g.onsuccess = () => res(g.result);
-          g.onerror = () => res(null);
-        };
-        req.onerror = () => res(null);
-      });
-      if (!doc) return { doc: null };
-      return {
-        images: doc.images.length,
-        shapes: doc.images.reduce((n, i) => n + i.shapes.length, 0),
-        first: doc.images[0] && { w: doc.images[0].width, h: doc.images[0].height, status: doc.images[0].status },
-        classes: doc.classes.map((c) => c.name),
-      };
-    `)
-    console.log('persisted:', persisted)
-
-    // 4. reload and confirm everything came back
-    const reloaded = cdp.once('Page.loadEventFired')
-    await cdp.send('Page.reload', { ignoreCache: true })
-    await reloaded
-    await sleep(1500)
-    const after = await cdp.evaluate(`
-      return {
-        thumbs: document.querySelectorAll('.thumb').length,
-        countBadge: document.querySelector('.label .count')?.textContent ?? null,
-        savePill: document.querySelector('.pill')?.textContent ?? null,
-      };
-    `)
-    console.log('after reload:', after)
-
-    // 5. screenshot
-    const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
-    writeFileSync('smoke-after.png', Buffer.from(shot.data, 'base64'))
-
-    const ok =
-      imported.thumbs === 2 &&
-      drawn.countBadge === '1' &&
-      persisted.shapes === 1 &&
-      after.thumbs === 2 &&
-      after.countBadge === '1'
-
-    console.log(ok ? '\nPASS — import, draw, autosave and reload all work.' : '\nFAIL — see values above.')
-    process.exitCode = ok ? 0 : 1
+    await sleep(800)
+    return await fn(cdp)
   } finally {
     try {
       await cdp?.send('Browser.close')
@@ -212,6 +143,137 @@ const main = async () => {
     }
     edge.kill()
   }
+}
+
+async function detectionPhase() {
+  return withBrowser(async (cdp) => {
+    const imported = await cdp.evaluate(`
+      ${PAGE_HELPERS}
+      const start = document.querySelector('.start');
+      if (!start) return { error: 'start screen missing' };
+      await drop(start, [await file('a.png', 900, 640, '#1d3557'), await file('b.png', 700, 500, '#3d2b56')]);
+      await new Promise((r) => setTimeout(r, 500));
+      setText(document.querySelector('.class-text'), 'car\\nperson');
+      await new Promise((r) => setTimeout(r, 200));
+      document.querySelector('.start-btn').click();
+      await new Promise((r) => setTimeout(r, 1400));
+      return {
+        thumbs: document.querySelectorAll('.thumb').length,
+        classes: document.querySelectorAll('.class-list .label').length,
+        hasCanvas: !!document.querySelector('.canvas-el'),
+      };
+    `)
+
+    const drawn = await cdp.evaluate(`
+      const canvas = document.querySelector('canvas');
+      const r = canvas.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const o = (x, y, buttons = 1) => ({ bubbles: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons });
+      canvas.dispatchEvent(new PointerEvent('pointerdown', o(cx - 120, cy - 80)));
+      canvas.dispatchEvent(new PointerEvent('pointermove', o(cx + 80, cy + 60)));
+      canvas.dispatchEvent(new PointerEvent('pointerup', o(cx + 80, cy + 60, 0)));
+      await new Promise((r) => setTimeout(r, 250));
+      return { countBadge: document.querySelector('.label .count')?.textContent ?? null };
+    `)
+
+    await sleep(900)
+    const persisted = await cdp.evaluate(`
+      const doc = await new Promise((res) => {
+        const req = indexedDB.open('sensnap');
+        req.onsuccess = () => {
+          const g = req.result.transaction('doc', 'readonly').objectStore('doc').get('current');
+          g.onsuccess = () => res(g.result);
+          g.onerror = () => res(null);
+        };
+        req.onerror = () => res(null);
+      });
+      return doc ? { images: doc.images.length, shapes: doc.images.reduce((n, i) => n + i.shapes.length, 0), classes: doc.classes.map((c) => c.name) } : { doc: null };
+    `)
+
+    const reloaded = cdp.once('Page.loadEventFired')
+    await cdp.send('Page.reload', { ignoreCache: true })
+    await reloaded
+    await sleep(2200)
+    const after = await cdp.evaluate(`
+      return {
+        thumbs: document.querySelectorAll('.thumb').length,
+        countBadge: document.querySelector('.label .count')?.textContent ?? null,
+        zoom: document.querySelector('.zoom')?.textContent ?? null,
+      };
+    `)
+
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
+    writeFileSync('smoke-detection.png', Buffer.from(shot.data, 'base64'))
+
+    return {
+      ok:
+        imported.thumbs === 2 &&
+        imported.classes === 2 &&
+        drawn.countBadge === '1' &&
+        persisted.shapes === 1 &&
+        after.thumbs === 2 &&
+        after.countBadge === '1',
+      imported,
+      drawn,
+      persisted,
+      after,
+    }
+  })
+}
+
+async function classificationPhase() {
+  return withBrowser(async (cdp) => {
+    const result = await cdp.evaluate(`
+      ${PAGE_HELPERS}
+      const start = document.querySelector('.start');
+      if (!start) return { error: 'start screen missing' };
+      document.querySelectorAll('.type-card')[1].click();
+      await new Promise((r) => setTimeout(r, 150));
+      await drop(start, [await file('cat.png', 600, 400, '#2b2140')]);
+      await new Promise((r) => setTimeout(r, 500));
+      setText(document.querySelector('.class-text'), 'cat\\ndog');
+      await new Promise((r) => setTimeout(r, 200));
+      document.querySelector('.start-btn').click();
+      await new Promise((r) => setTimeout(r, 1400));
+
+      const modeTag = document.querySelector('.mode-tag')?.textContent ?? null;
+      const rows = document.querySelectorAll('.class-list .label');
+      const checkboxes = document.querySelectorAll('.checkbox').length;
+      const toolsVisible = document.querySelectorAll('.canvas-toolbar .tool').length;
+
+      rows[0].click();
+      await new Promise((r) => setTimeout(r, 300));
+      const checkedCount = document.querySelectorAll('.checkbox.on').length;
+      const status = document.querySelector('.chip.on')?.textContent ?? null;
+
+      return { modeTag, checkboxes, toolsVisible, checkedCount, status, rows: rows.length };
+    `)
+
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
+    writeFileSync('smoke-classification.png', Buffer.from(shot.data, 'base64'))
+
+    return {
+      ok:
+        result.rows === 2 &&
+        result.checkboxes === 2 &&
+        result.toolsVisible === 0 &&
+        result.checkedCount === 1 &&
+        result.status === 'Done',
+      ...result,
+    }
+  })
+}
+
+const main = async () => {
+  const detection = await detectionPhase()
+  console.log('detection:', JSON.stringify(detection, null, 2))
+
+  const classification = await classificationPhase()
+  console.log('classification:', JSON.stringify(classification, null, 2))
+
+  const ok = detection.ok && classification.ok
+  console.log(ok ? '\nPASS — detection + classification + autosave + reload.' : '\nFAIL — see values above.')
+  process.exitCode = ok ? 0 : 1
 }
 
 main().catch((err) => {

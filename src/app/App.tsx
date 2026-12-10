@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Canvas } from './Canvas'
+import { StartScreen } from './StartScreen'
 import { useEditor } from './useEditor'
 import { exportCoco, exportCsv, exportYolo } from './io/export'
 import type { ImageStatus, Point, Tool } from './types'
@@ -25,6 +26,7 @@ export function App() {
   const fileInput = useRef<HTMLInputElement>(null)
 
   const { doc, activeImage } = ed
+  const isClassification = doc.type === 'classification'
   const activeId = doc.activeId
   const shapes = activeImage?.shapes ?? []
 
@@ -130,7 +132,10 @@ export function App() {
       const num = Number(e.key)
       if (num >= 1 && num <= 9) {
         const cls = doc.classes[num - 1]
-        if (cls) ed.setActiveClass(cls.id)
+        if (cls) {
+          if (doc.type === 'classification') ed.toggleLabel(cls.id)
+          else ed.setActiveClass(cls.id)
+        }
       }
     }
     window.addEventListener('keydown', onKey)
@@ -167,6 +172,9 @@ export function App() {
     if (kind === 'yolo') await exportYolo(doc, ed.getBlobById)
   }
 
+  if (!ed.ready) return <div className="splash">Loading…</div>
+  if (!doc.images.length) return <StartScreen onStart={ed.startProject} />
+
   return (
     <div
       className={dragging ? 'shell drag' : 'shell'}
@@ -188,8 +196,14 @@ export function App() {
           </button>
           {menu && (
             <div className="menu" onMouseLeave={() => setMenu(false)}>
-              <button onClick={() => void doExport('coco')}>Export COCO JSON</button>
-              <button onClick={() => void doExport('yolo')}>Export YOLO (.zip)</button>
+              {doc.type === 'detection' ? (
+                <>
+                  <button onClick={() => void doExport('coco')}>Export COCO JSON</button>
+                  <button onClick={() => void doExport('yolo')}>Export YOLO (.zip)</button>
+                </>
+              ) : (
+                <button onClick={() => void doExport('csv')}>Export labels CSV</button>
+              )}
               <button onClick={() => void doExport('csv')}>Export CSV</button>
               <div className="menu-sep" />
               <button onClick={() => fileInput.current?.click()}>Add images…</button>
@@ -200,7 +214,7 @@ export function App() {
                   if (confirm('Delete this project and all its annotations?')) void ed.reset()
                 }}
               >
-                Reset project
+                New project
               </button>
             </div>
           )}
@@ -254,11 +268,15 @@ export function App() {
 
         <main className="canvas-wrap">
           <div className="canvas-toolbar">
-            {(['select', 'rect', 'polygon'] as Tool[]).map((t) => (
-              <button key={t} className={tool === t ? 'tool on' : 'tool'} onClick={() => setTool(t)}>
-                {t === 'select' ? 'Select (V)' : t === 'rect' ? 'Rect (R)' : 'Polygon (P)'}
-              </button>
-            ))}
+            {isClassification ? (
+              <span className="mode-tag">Classification · tag the whole image</span>
+            ) : (
+              (['select', 'rect', 'polygon'] as Tool[]).map((t) => (
+                <button key={t} className={tool === t ? 'tool on' : 'tool'} onClick={() => setTool(t)}>
+                  {t === 'select' ? 'Select (V)' : t === 'rect' ? 'Rect (R)' : 'Polygon (P)'}
+                </button>
+              ))
+            )}
             <span className="spacer" />
             <button className="ghost" onClick={() => setFitSignal((n) => n + 1)}>
               Fit (F)
@@ -270,7 +288,7 @@ export function App() {
             doc={doc}
             image={ed.imageEl}
             meta={activeImage}
-            tool={tool}
+            tool={isClassification ? 'select' : tool}
             selectedId={selected}
             onSelect={setSelected}
             update={ed.update}
@@ -298,21 +316,42 @@ export function App() {
 
         <aside className="panel">
           <div className="panel-head">
-            Classes <span className="muted">· {shapes.length} on this image</span>
+            {isClassification ? 'Labels' : 'Classes'}{' '}
+            <span className="muted">
+              · {isClassification ? `${activeImage?.labelIds.length ?? 0} on this image` : `${shapes.length} on this image`}
+            </span>
           </div>
           <div className="class-list">
-            {doc.classes.map((c, i) => (
-              <div
-                key={c.id}
-                className={doc.activeClassId === c.id ? 'label active' : 'label'}
-                onClick={() => ed.setActiveClass(c.id)}
-              >
-                <span className="swatch" style={{ background: c.color }} />
-                <span className="name">{c.name}</span>
-                <span className="count">{doc.images.reduce((n, im) => n + im.shapes.filter((s) => s.classId === c.id).length, 0)}</span>
-                <span className="key">{i < 9 ? i + 1 : ''}</span>
-              </div>
-            ))}
+            {doc.classes.map((c, i) => {
+              const checked = !!activeImage?.labelIds.includes(c.id)
+              const count = isClassification
+                ? doc.images.filter((im) => im.labelIds.includes(c.id)).length
+                : doc.images.reduce((n, im) => n + im.shapes.filter((s) => s.classId === c.id).length, 0)
+              return (
+                <div
+                  key={c.id}
+                  className={
+                    isClassification
+                      ? checked
+                        ? 'label active'
+                        : 'label'
+                      : doc.activeClassId === c.id
+                        ? 'label active'
+                        : 'label'
+                  }
+                  onClick={() => (isClassification ? ed.toggleLabel(c.id) : ed.setActiveClass(c.id))}
+                >
+                  {isClassification ? (
+                    <span className={checked ? 'checkbox on' : 'checkbox'}>{checked ? '✓' : ''}</span>
+                  ) : (
+                    <span className="swatch" style={{ background: c.color }} />
+                  )}
+                  <span className="name">{c.name}</span>
+                  <span className="count">{count}</span>
+                  <span className="key">{i < 9 ? i + 1 : ''}</span>
+                </div>
+              )
+            })}
           </div>
           <div className="class-add">
             <input
@@ -357,7 +396,15 @@ export function App() {
           <kbd>1</kbd>–<kbd>9</kbd> class
         </span>
         <span>
-          <kbd>R</kbd> rect <kbd>P</kbd> polygon <kbd>V</kbd> select
+          {isClassification ? (
+            <>
+              <kbd>1</kbd>–<kbd>9</kbd> toggle label
+            </>
+          ) : (
+            <>
+              <kbd>R</kbd> rect <kbd>P</kbd> polygon <kbd>V</kbd> select
+            </>
+          )}
         </span>
         <span>
           <kbd>←</kbd>

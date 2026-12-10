@@ -47,6 +47,8 @@ export function Canvas(props: Props) {
   const drag = useRef<Drag>({ kind: 'none' })
   const dragSnapshot = useRef<Doc | null>(null)
   const fittedFor = useRef<string | null>(null)
+  const lastFit = useRef({ w: 0, h: 0 })
+  const userMoved = useRef(false)
 
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [view, setView] = useState<View>({ scale: 1, tx: 0, ty: 0 })
@@ -77,14 +79,23 @@ export function Canvas(props: Props) {
   }, [])
 
   useEffect(() => {
-    if (!image || !meta || !size.w || !size.h) return
-    if (fittedFor.current === meta.id) return
+    if (!image || !meta) return
+    if (size.w < 40 || size.h < 40) return
+    const sameImage = fittedFor.current === meta.id
+    const sameSize =
+      Math.abs(size.w - lastFit.current.w) < 8 && Math.abs(size.h - lastFit.current.h) < 8
+    // Refit when the image changes, when the layout settles after mount, or on an explicit Fit.
+    if (sameImage && (sameSize || userMoved.current)) return
     fittedFor.current = meta.id
+    lastFit.current = { w: size.w, h: size.h }
+    userMoved.current = false
     setView(fitView(image.naturalWidth, image.naturalHeight, size.w, size.h))
   }, [image, meta, size])
 
   useEffect(() => {
-    if (!image || !meta) return
+    if (!image || !meta || size.w < 40 || size.h < 40) return
+    userMoved.current = false
+    lastFit.current = { w: size.w, h: size.h }
     setView(fitView(image.naturalWidth, image.naturalHeight, size.w, size.h))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitSignal])
@@ -341,6 +352,7 @@ export function Canvas(props: Props) {
 
   const onWheel = (e: React.WheelEvent) => {
     e.preventDefault()
+    userMoved.current = true
     const p = pointOf(e)
     setView((v) => zoomAt(v, e.deltaY < 0 ? 1.12 : 1 / 1.12, p.x, p.y))
   }

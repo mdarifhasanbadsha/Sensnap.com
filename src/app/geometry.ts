@@ -2,12 +2,12 @@ import type { Point, Rect, Shape } from './types'
 
 export type View = { scale: number; tx: number; ty: number }
 
-export const MIN_SCALE = 0.02
+export const MIN_SCALE = 0.05
 export const MAX_SCALE = 40
 
 export function fitView(imgW: number, imgH: number, cw: number, ch: number): View {
   if (!imgW || !imgH || !cw || !ch) return { scale: 1, tx: 0, ty: 0 }
-  const scale = Math.min(cw / imgW, ch / imgH) * 0.94
+  const scale = Math.min(cw / imgW, ch / imgH, 1) * 0.94
   return {
     scale,
     tx: (cw - imgW * scale) / 2,

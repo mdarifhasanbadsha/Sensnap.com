@@ -22,11 +22,16 @@ export type ImageMeta = {
   height: number
   status: ImageStatus
   shapes: Shape[]
+  /** class ids assigned to the whole image (classification projects) */
+  labelIds: string[]
 }
+
+export type ProjectType = 'detection' | 'classification'
 
 export type Doc = {
   version: number
   name: string
+  type: ProjectType
   classes: ClassDef[]
   images: ImageMeta[]
   activeId: string | null
@@ -47,11 +52,31 @@ export const uid = () =>
 
 export function emptyDoc(): Doc {
   return {
-    version: 1,
+    version: 2,
     name: 'untitled-dataset',
+    type: 'detection',
     classes: [],
     images: [],
     activeId: null,
     activeClassId: null,
+  }
+}
+
+/** Brings older saved projects up to the current shape. */
+export function normalizeDoc(input: Partial<Doc> | null): Doc {
+  const base = emptyDoc()
+  if (!input) return base
+  return {
+    ...base,
+    ...input,
+    version: 2,
+    type: input.type === 'classification' ? 'classification' : 'detection',
+    classes: input.classes ?? [],
+    images: (input.images ?? []).map((img) => ({
+      ...img,
+      shapes: img.shapes ?? [],
+      labelIds: img.labelIds ?? [],
+      status: img.status ?? 'unlabeled',
+    })),
   }
 }

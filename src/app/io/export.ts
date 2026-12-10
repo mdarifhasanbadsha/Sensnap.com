@@ -79,6 +79,16 @@ export async function exportCoco(doc: Doc): Promise<void> {
 
 export function toCsv(doc: Doc): string {
   const cls = new Map(doc.classes.map((c) => [c.id, c.name]))
+
+  if (doc.type === 'classification') {
+    const rows = ['image_name,labels']
+    for (const img of doc.images) {
+      const names = img.labelIds.map((id) => cls.get(id)).filter(Boolean)
+      rows.push(`${img.fileName},"${names.join(';')}"`)
+    }
+    return rows.join('\n')
+  }
+
   const rows = ['label_name,bbox_x,bbox_y,bbox_width,bbox_height,image_name,image_width,image_height']
   for (const img of doc.images) {
     for (const s of img.shapes) {

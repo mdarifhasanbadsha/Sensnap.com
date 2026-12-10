@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { clearAll, getBlob, loadDoc, putBlob, requestPersistence, saveDoc } from './db'
-import { PALETTE, emptyDoc, uid, type ClassDef, type Doc, type ImageMeta, type ImageStatus } from './types'
+import { PALETTE, emptyDoc, normalizeDoc, uid, type ClassDef, type Doc, type ImageMeta, type ImageStatus, type ProjectType } from './types'
 
 export type SaveState = 'idle' | 'saving' | 'saved'
 
@@ -12,6 +12,8 @@ export type Editor = {
   imageEl: HTMLImageElement | null
   activeImage: ImageMeta | null
   addFiles: (files: FileList | File[]) => Promise<void>
+  startProject: (files: FileList | File[], type: ProjectType, classNames: string[]) => Promise<void>
+  toggleLabel: (classId: string) => void
   update: (mutator: (d: Doc) => void, history?: boolean) => void
   pushSnapshot: (snap: Doc) => void
   snapshot: () => Doc
@@ -76,13 +78,17 @@ export function useEditor(): Editor {
     if (hydrated.current) return
     hydrated.current = true
     void (async () => {
-      const saved = await loadDoc()
+      // Never let a slow or blocked IndexedDB trap the app on "Loading…".
+      const saved = await Promise.race([
+        loadDoc(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+      ])
       if (saved && saved.images.length) {
         for (const img of saved.images) {
           const blob = await getBlob(img.id)
           if (blob) urls.current.set(img.id, URL.createObjectURL(blob))
         }
-        apply(saved)
+        apply(normalizeDoc(saved))
       }
       setReady(true)
       forceRender((n) => n + 1)
@@ -183,38 +189,82 @@ export function useEditor(): Editor {
     forceRender((n) => n + 1)
   }, [apply, scheduleSave])
 
+  const prepareFiles = useCallback(async (files: FileList | File[]): Promise<ImageMeta[]> => {
+    const list = Array.from(files).filter((f) => /image\/(png|jpe?g|webp|gif|bmp)/.test(f.type))
+    if (!list.length) return []
+    await requestPersistence()
+    const metas: ImageMeta[] = []
+    for (const file of list) {
+      let width = 0
+      let height = 0
+      try {
+        const bitmap = await createImageBitmap(file)
+        width = bitmap.width
+        height = bitmap.height
+        bitmap.close?.()
+      } catch {
+        width = 0
+        height = 0
+      }
+      const id = uid()
+      await putBlob(id, file)
+      urls.current.set(id, URL.createObjectURL(file))
+      metas.push({ id, fileName: file.name, width, height, status: 'unlabeled', shapes: [], labelIds: [] })
+    }
+    return metas
+  }, [])
+
   const addFiles = useCallback(
     async (files: FileList | File[]) => {
-      const list = Array.from(files).filter((f) => /image\/(png|jpe?g|webp|gif|bmp)/.test(f.type))
-      if (!list.length) return
-      await requestPersistence()
-
-      const metas: ImageMeta[] = []
-      for (const file of list) {
-        let width = 0
-        let height = 0
-        try {
-          const bitmap = await createImageBitmap(file)
-          width = bitmap.width
-          height = bitmap.height
-          bitmap.close?.()
-        } catch {
-          width = 0
-          height = 0
-        }
-        const id = uid()
-        await putBlob(id, file)
-        urls.current.set(id, URL.createObjectURL(file))
-        metas.push({ id, fileName: file.name, width, height, status: 'unlabeled', shapes: [] })
-      }
-
+      const metas = await prepareFiles(files)
+      if (!metas.length) return
       update((d) => {
         if (d.classes.length === 0) d.classes.push(makeClass('object', 0))
-        d.activeClassId = d.classes[0]?.id ?? null
+        d.activeClassId = d.activeClassId ?? d.classes[0]?.id ?? null
         d.images.push(...metas)
         if (!d.activeId) d.activeId = metas[0].id
       })
       forceRender((n) => n + 1)
+    },
+    [prepareFiles, update],
+  )
+
+  const startProject = useCallback(
+    async (files: FileList | File[], type: ProjectType, classNames: string[]) => {
+      const metas = await prepareFiles(files)
+      if (!metas.length) return
+      const classes = classNames
+        .map((n) => n.trim())
+        .filter(Boolean)
+        .filter((n, i, arr) => arr.findIndex((x) => x.toLowerCase() === n.toLowerCase()) === i)
+        .map((n, i) => makeClass(n, i))
+      const next: Doc = {
+        ...emptyDoc(),
+        name: 'untitled-dataset',
+        type,
+        classes,
+        images: metas,
+        activeId: metas[0].id,
+        activeClassId: classes[0]?.id ?? null,
+      }
+      past.current = []
+      future.current = []
+      apply(next)
+      scheduleSave()
+      forceRender((n) => n + 1)
+    },
+    [prepareFiles, apply, scheduleSave],
+  )
+
+  const toggleLabel = useCallback(
+    (classId: string) => {
+      update((d) => {
+        const img = d.images.find((i) => i.id === d.activeId)
+        if (!img) return
+        const has = img.labelIds.includes(classId)
+        img.labelIds = has ? img.labelIds.filter((id) => id !== classId) : [...img.labelIds, classId]
+        img.status = img.labelIds.length ? 'done' : 'unlabeled'
+      })
     },
     [update],
   )
@@ -323,6 +373,8 @@ export function useEditor(): Editor {
     imageEl,
     activeImage,
     addFiles,
+    startProject,
+    toggleLabel,
     update,
     pushSnapshot,
     snapshot,
