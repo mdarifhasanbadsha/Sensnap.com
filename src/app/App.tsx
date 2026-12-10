@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Canvas } from './Canvas'
 import { StartScreen } from './StartScreen'
+import { useBlockBrowserZoom } from './useBlockBrowserZoom'
 import { useEditor } from './useEditor'
 import { exportCoco, exportCsv, exportYolo } from './io/export'
 import type { ImageStatus, Point, Tool } from './types'
@@ -14,6 +15,7 @@ const STATUSES: Array<{ id: ImageStatus; label: string }> = [
 
 export function App() {
   const ed = useEditor()
+  useBlockBrowserZoom()
   const [tool, setTool] = useState<Tool>('rect')
   const [selected, setSelected] = useState<string | null>(null)
   const [cursor, setCursor] = useState<Point | null>(null)

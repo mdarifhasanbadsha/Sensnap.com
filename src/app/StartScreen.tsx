@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { PALETTE, type ProjectType } from './types'
+import { useBlockBrowserZoom } from './useBlockBrowserZoom'
 
 type Props = {
   onStart: (files: File[], type: ProjectType, classes: string[]) => Promise<void>
@@ -8,6 +9,7 @@ type Props = {
 const SUGGESTED = ['person', 'car', 'dog', 'tree']
 
 export function StartScreen({ onStart }: Props) {
+  useBlockBrowserZoom()
   const [files, setFiles] = useState<File[]>([])
   const [type, setType] = useState<ProjectType>('detection')
   const [classText, setClassText] = useState('')
