@@ -145,9 +145,18 @@ export function App() {
       const num = Number(e.key)
       if (num >= 1 && num <= 9) {
         const cls = doc.classes[num - 1]
-        if (cls) {
-          if (doc.type === 'classification') ed.toggleLabel(cls.id)
-          else ed.setActiveClass(cls.id)
+        if (!cls) return
+        if (doc.type === 'classification') {
+          ed.toggleLabel(cls.id)
+        } else if (selected) {
+          // Same as make-sense: a digit re-labels the selected shape.
+          ed.update((d) => {
+            const img = d.images.find((i) => i.id === d.activeId)
+            const s = img?.shapes.find((x) => x.id === selected)
+            if (s) s.classId = cls.id
+          })
+        } else {
+          ed.setActiveClass(cls.id)
         }
       }
     }
@@ -407,6 +416,45 @@ export function App() {
             />
           </div>
 
+          {!isClassification && (
+            <>
+              <div className="panel-sub">
+                On this image <span className="muted">· {shapes.length}</span>
+              </div>
+              <div className="inst-list">
+                {shapes.length === 0 && <div className="inst-empty">Drag on the image to add one</div>}
+                {shapes.map((s) => {
+                  const cls = doc.classes.find((c) => c.id === s.classId)
+                  return (
+                    <div
+                      key={s.id}
+                      className={selected === s.id ? 'inst on' : 'inst'}
+                      onClick={() => setSelected(s.id)}
+                    >
+                      <span className="swatch" style={{ background: cls?.color ?? '#888' }} />
+                      <span className="name">{cls?.name ?? 'unlabeled'}</span>
+                      <span className="inst-kind">{s.type === 'rect' ? '▭' : '⬟'}</span>
+                      <button
+                        className="inst-del"
+                        title="Delete label"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          ed.update((d) => {
+                            const img = d.images.find((i) => i.id === d.activeId)
+                            if (img) img.shapes = img.shapes.filter((x) => x.id !== s.id)
+                          })
+                          if (selected === s.id) setSelected(null)
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+
           <div className="panel-foot">
             <span className="muted">Status</span>
             <div className="chips">
@@ -454,7 +502,7 @@ export function App() {
           <kbd>Enter</kbd> done → next
         </span>
         <span>
-          <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo
+          <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo <span className="hint-sep">·</span> <kbd>Space</kbd>/<kbd>right-drag</kbd> pan
         </span>
         <span className="spacer" />
         <span className="muted">v0.2.0 · saved locally · nothing uploaded</span>

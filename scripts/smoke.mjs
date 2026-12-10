@@ -191,6 +191,30 @@ async function detectionPhase() {
       return { counts, tagText };
     `)
 
+    // zoom in with the toolbar buttons, then pan by dragging empty space
+    const panned = await cdp.evaluate(`
+      document.querySelectorAll('.canvas-toolbar .tool')[0].click();
+      const zin = document.querySelectorAll('.zbtn')[1];
+      zin.click(); zin.click(); zin.click();
+      await new Promise((r) => setTimeout(r, 200));
+      const zoomNow = document.querySelector('.zoom').textContent;
+      const tagBefore = document.querySelector('.shape-tag').getBoundingClientRect();
+      const canvas = document.querySelector('canvas');
+      const rect = canvas.getBoundingClientRect();
+      const sx = rect.left + 40, sy = rect.top + 40;
+      const o = (x, y, buttons = 1) => ({ bubbles: true, clientX: x, clientY: y, pointerId: 3, pointerType: 'mouse', isPrimary: true, button: 0, buttons });
+      canvas.dispatchEvent(new PointerEvent('pointerdown', o(sx, sy)));
+      canvas.dispatchEvent(new PointerEvent('pointermove', o(sx + 70, sy + 50)));
+      canvas.dispatchEvent(new PointerEvent('pointerup', o(sx + 70, sy + 50, 0)));
+      await new Promise((r) => setTimeout(r, 200));
+      const tagAfter = document.querySelector('.shape-tag').getBoundingClientRect();
+      return {
+        zoomNow,
+        dx: Math.round(tagAfter.left - tagBefore.left),
+        dy: Math.round(tagAfter.top - tagBefore.top),
+      };
+    `)
+
     await sleep(900)
     const persisted = await cdp.evaluate(`
       const doc = await new Promise((res) => {
@@ -225,8 +249,10 @@ async function detectionPhase() {
 
     return {
       retagged,
+      panned,
       ok:
         retagged.tagText?.includes('person') &&
+        panned.dx !== 0 &&
         imported.thumbs === 2 &&
         imported.classes === 2 &&
         drawn.countBadge === '1' &&

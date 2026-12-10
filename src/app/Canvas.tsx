@@ -42,12 +42,12 @@ type Props = {
 type Drag =
   | { kind: 'none' }
   | { kind: 'draw'; anchor: Point; current: Point }
+  | { kind: 'pan'; startX: number; startY: number; tx: number; ty: number }
   | { kind: 'move'; id: string; start: Point; original: Shape }
   | { kind: 'resize'; id: string; corner: number }
   | { kind: 'vertex'; id: string; index: number }
 
 const HANDLE = 7
-const WHEEL_STEP_THRESHOLD = 40
 
 export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref) {
   const { doc, image, meta, tool, selectedId, onSelect, update, pushSnapshot, snapshot, onCursor, onZoom } = props
@@ -56,7 +56,8 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const drag = useRef<Drag>({ kind: 'none' })
   const dragSnapshot = useRef<Doc | null>(null)
-  const wheelAcc = useRef(0)
+  const [spaceHeld, setSpaceHeld] = useState(false)
+  const dragged = useRef(false)
 
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [view, setView] = useState<View>({ scale: 1, tx: 0, ty: 0 })
@@ -237,10 +238,18 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     if (!meta) return
     setTagMenu(null)
     const p = imgPoint(e)
+    const screen = pointOf(e)
     try {
       canvasRef.current?.setPointerCapture(e.pointerId)
     } catch {
       /* synthetic pointers (automated tests) cannot be captured */
+    }
+
+    // Panning: middle mouse, Space+drag, or dragging empty space with the select tool.
+    const wantsPan = e.button === 1 || e.button === 2 || spaceHeld
+    if (wantsPan) {
+      drag.current = { kind: 'pan', startX: screen.x, startY: screen.y, tx: view.tx, ty: view.ty }
+      return
     }
 
     if (tool === 'rect') {
@@ -279,16 +288,34 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
       dragSnapshot.current = snapshot()
       drag.current = { kind: 'move', id: hit.id, start: p, original: structuredClone(hit) }
     } else {
-      onSelect(null)
-      drag.current = { kind: 'none' }
+      // Empty space: pan the image; a click without movement clears the selection.
+      dragged.current = false
+      drag.current = { kind: 'pan', startX: screen.x, startY: screen.y, tx: view.tx, ty: view.ty }
     }
   }
 
   const onPointerMove = (e: React.PointerEvent) => {
     const p = imgPoint(e)
+    const screen = pointOf(e)
     onCursor(meta ? clampPoint(p, meta.width, meta.height) : null)
     if (!meta) return
     const d = drag.current
+
+    if (d.kind === 'pan' && image) {
+      const dx = screen.x - d.startX
+      const dy = screen.y - d.startY
+      if (Math.abs(dx) + Math.abs(dy) > 3) dragged.current = true
+      setView((v) =>
+        clampView(
+          { scale: v.scale, tx: d.tx + dx, ty: d.ty + dy },
+          image.naturalWidth,
+          image.naturalHeight,
+          size.w,
+          size.h,
+        ),
+      )
+      return
+    }
 
     if (d.kind === 'draw') {
       const cur = clampPoint(p, meta.width, meta.height)
@@ -324,6 +351,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
 
   const onPointerUp = () => {
     const d = drag.current
+    if (d.kind === 'pan' && !dragged.current) onSelect(null)
     if (d.kind === 'draw' && meta) {
       const r = rectFromCorners(d.anchor, d.current)
       if (r.w > 2 && r.h > 2 && doc.activeClassId) {
@@ -371,12 +399,36 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     e.preventDefault()
     if (!image || !meta) return
     const p = pointOf(e)
-    wheelAcc.current += e.deltaY
-    if (Math.abs(wheelAcc.current) < WHEEL_STEP_THRESHOLD) return
-    const direction = wheelAcc.current > 0 ? -1 : 1
-    wheelAcc.current = 0
-    zoomStep(direction * ZOOM_STEP, p.x, p.y)
+    // Continuous, exponential zoom: a mouse notch (~100) ≈ 11 %, trackpad deltas are fine-grained.
+    const factor = Math.exp(-e.deltaY * 0.0012)
+    setView((v) => {
+      const currentZoom = base > 0 ? v.scale / base : 1
+      return zoomView(currentZoom * factor, base, p.x, p.y, v, image.naturalWidth, image.naturalHeight, size.w, size.h)
+    })
   }
+
+  // Space toggles a temporary pan mode (like a hand tool), without hijacking typing.
+  useEffect(() => {
+    const isTextInput = (t: EventTarget | null) => {
+      const el = t as HTMLElement | null
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+    }
+    const down = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || isTextInput(e.target)) return
+      e.preventDefault()
+      setSpaceHeld(true)
+    }
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return
+      setSpaceHeld(false)
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+    }
+  }, [])
 
   // React wheel listeners are passive; this non-passive one stops browser page zoom.
   useEffect(() => {
@@ -410,7 +462,17 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     <div
       ref={hostRef}
       className="canvas-host"
-      style={{ cursor: !meta ? 'default' : tool === 'select' ? (hover ? 'move' : 'default') : 'crosshair' }}
+      style={{
+        cursor: !meta
+          ? 'default'
+          : spaceHeld
+            ? 'grab'
+            : tool === 'select'
+              ? hover
+                ? 'grab'
+                : 'default'
+              : 'crosshair',
+      }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
