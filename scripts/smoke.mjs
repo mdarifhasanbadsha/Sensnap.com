@@ -110,7 +110,7 @@ const PAGE_HELPERS = `
   };
 `
 
-async function withBrowser(fn) {
+async function withBrowser(fn, width = 1440, height = 900) {
   const profile = mkdtempSync(join(tmpdir(), 'sensnap-smoke-'))
   const edge = spawn(
     EDGE,
@@ -120,7 +120,7 @@ async function withBrowser(fn) {
       `--remote-debugging-port=${PORT}`,
       `--user-data-dir=${profile}`,
       '--no-first-run',
-      '--window-size=1440,900',
+      `--window-size=${width},${height}`,
       'about:blank',
     ],
     { stdio: 'ignore' },
@@ -264,6 +264,27 @@ async function classificationPhase() {
   })
 }
 
+
+async function layoutPhase() {
+  // Short viewport: the setup screen must scroll and keep Start reachable.
+  return withBrowser(async (cdp) => {
+    const r = await cdp.evaluate(`
+      const el = document.querySelector('.start');
+      if (!el) return { error: 'start screen missing' };
+      const before = el.scrollTop;
+      el.scrollTop = 800;
+      await new Promise((res) => setTimeout(res, 120));
+      const btn = document.querySelector('.start-btn')?.getBoundingClientRect();
+      return {
+        scrollable: el.scrollHeight > el.clientHeight + 4,
+        scrolled: el.scrollTop > before,
+        btnVisible: !!btn && btn.bottom <= window.innerHeight + 2 && btn.top >= 0,
+        vh: window.innerHeight,
+      };
+    `)
+    return { ok: r.scrollable && r.scrolled && r.btnVisible, ...r }
+  }, 1280, 620)
+}
 const main = async () => {
   const detection = await detectionPhase()
   console.log('detection:', JSON.stringify(detection, null, 2))
@@ -271,7 +292,10 @@ const main = async () => {
   const classification = await classificationPhase()
   console.log('classification:', JSON.stringify(classification, null, 2))
 
-  const ok = detection.ok && classification.ok
+  const layout = await layoutPhase()
+  console.log('layout:', JSON.stringify(layout, null, 2))
+
+  const ok = detection.ok && classification.ok && layout.ok
   console.log(ok ? '\nPASS — detection + classification + autosave + reload.' : '\nFAIL — see values above.')
   process.exitCode = ok ? 0 : 1
 }

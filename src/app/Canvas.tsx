@@ -361,6 +361,18 @@ export function Canvas(props: Props) {
     if (tool === 'polygon' && draftPoly.length >= 3) closePolygon()
   }
 
+  // React attaches wheel listeners as passive, so preventDefault() there cannot stop
+  // the browser's own Ctrl+wheel page zoom. A manual non-passive listener can.
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const stopBrowserZoom = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault()
+    }
+    el.addEventListener('wheel', stopBrowserZoom, { passive: false })
+    return () => el.removeEventListener('wheel', stopBrowserZoom)
+  }, [])
+
   /* --------------------------------------------------------------------- view */
 
   return (

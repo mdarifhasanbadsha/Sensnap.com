@@ -156,12 +156,14 @@ export function StartScreen({ onStart }: Props) {
           )}
         </section>
 
-        <button className="start-btn" disabled={!files.length || !classes.length || busy} onClick={() => void start()}>
-          {busy ? 'Preparing images…' : 'Start labelling →'}
-        </button>
-        <p className="muted small footnote">
-          Your images are stored in this browser only. Export any time as COCO, YOLO or CSV.
-        </p>
+        <div className="start-actions">
+          <button className="start-btn" disabled={!files.length || !classes.length || busy} onClick={() => void start()}>
+            {busy ? 'Preparing images…' : 'Start labelling →'}
+          </button>
+          <p className="muted small footnote">
+            Your images are stored in this browser only. Export any time as COCO, YOLO or CSV.
+          </p>
+        </div>
       </main>
 
       {drag && <div className="drop-overlay">Release to add images</div>}
