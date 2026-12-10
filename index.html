@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <title>Sensnap — label images at keyboard speed (free, local-first)</title>
+    <meta
+      name="description"
+      content="Sensnap is a free, browser-based image annotation workspace for object detection, segmentation and classification. No install, no account, no upload — your images never leave your machine. Autosave, undo, keyboard-first workflow, COCO/YOLO/VOC export."
+    />
+    <link rel="canonical" href="https://sensnap.com/" />
+    <meta name="theme-color" content="#0a0c10" />
+    <meta name="robots" content="index,follow" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Sensnap" />
+    <meta property="og:title" content="Sensnap — label images at keyboard speed" />
+    <meta
+      property="og:description"
+      content="Free, local-first image annotation. Autosave, undo, keyboard-first workflow and clean COCO/YOLO/VOC export. Nothing leaves your browser."
+    />
+    <meta property="og:url" content="https://sensnap.com/" />
+    <meta property="og:image" content="https://sensnap.com/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Sensnap — label images at keyboard speed" />
+    <meta
+      name="twitter:description"
+      content="Free, local-first image annotation. Autosave, undo, keyboard-first workflow, clean exports."
+    />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Sensnap",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Any (browser)",
+        "url": "https://sensnap.com/",
+        "description": "Free, local-first image annotation workspace for computer vision datasets.",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "license": "https://opensource.org/licenses/MIT",
+        "featureList": [
+          "Rectangle, polygon, point, line and tag annotation",
+          "Autosave and crash recovery",
+          "Undo and redo",
+          "Keyboard-first workflow",
+          "COCO, YOLO, VOC and CSV export",
+          "Runs entirely in the browser"
+        ]
+      }
+    </script>
+
+    <style>
+      :root {
+        --bg: #0a0c10;
+        --panel: #11151c;
+        --line: #1e2530;
+        --text: #e7edf5;
+        --muted: #8b98a9;
+        --accent: #2af598;
+        --accent-2: #009efd;
+        --radius: 14px;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        background:
+          radial-gradient(1200px 600px at 80% -10%, rgba(0, 158, 253, 0.16), transparent 60%),
+          radial-gradient(900px 500px at 10% 0%, rgba(42, 245, 152, 0.1), transparent 55%),
+          var(--bg);
+        color: var(--text);
+        font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      a { color: inherit; }
+      .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+      header.site {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 22px 0; border-bottom: 1px solid var(--line);
+      }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -0.02em; font-size: 18px; text-decoration: none; }
+      .mark {
+        width: 26px; height: 26px; border-radius: 8px;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        display: grid; place-items: center; color: #04120b; font-weight: 900; font-size: 14px;
+      }
+      nav.top { display: flex; gap: 20px; align-items: center; font-size: 14px; color: var(--muted); }
+      nav.top a { text-decoration: none; }
+      nav.top a:hover { color: var(--text); }
+
+      .hero { padding: 76px 0 56px; display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 48px; align-items: center; }
+      .eyebrow { display: inline-block; font: 12px/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); border: 1px solid rgba(42, 245, 152, 0.3); background: rgba(42, 245, 152, 0.06); padding: 7px 10px; border-radius: 999px; }
+      h1 { font-size: clamp(38px, 5.2vw, 60px); line-height: 1.03; letter-spacing: -0.035em; margin: 20px 0 0; }
+      h1 span { background: linear-gradient(100deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      .lede { color: var(--muted); font-size: 18px; margin: 18px 0 0; max-width: 34em; }
+      .cta { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
+      .btn { display: inline-flex; align-items: center; gap: 8px; padding: 13px 20px; border-radius: 10px; font-weight: 600; text-decoration: none; font-size: 15px; border: 1px solid transparent; transition: transform 0.12s ease, opacity 0.12s ease; }
+      .btn:hover { transform: translateY(-1px); }
+      .btn-primary { background: linear-gradient(100deg, var(--accent), var(--accent-2)); color: #04110c; }
+      .btn-ghost { border-color: var(--line); color: var(--text); background: rgba(255, 255, 255, 0.02); }
+      .micro { margin-top: 14px; font: 12px/1.5 var(--mono); color: var(--muted); }
+
+      .preview { border: 1px solid var(--line); border-radius: var(--radius); background: linear-gradient(180deg, #131922, #0d1117); padding: 10px; box-shadow: 0 30px 60px -30px rgba(0, 0, 0, 0.9); }
+      .preview-bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px 10px; }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: #2a3340; }
+      .preview canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: #0b0f14; }
+
+      section { padding: 56px 0; border-top: 1px solid var(--line); }
+      h2 { font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 0 0 26px; }
+      .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+      .card { border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent); }
+      .card h3 { margin: 0 0 8px; font-size: 16px; letter-spacing: -0.01em; }
+      .card p { margin: 0; color: var(--muted); font-size: 14px; }
+      .card .ico { font-size: 18px; margin-bottom: 12px; display: block; }
+
+      .keys { display: flex; flex-wrap: wrap; gap: 10px; }
+      .kbd { font: 12px/1 var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 7px 9px; color: var(--text); background: #0f141b; }
+      .kbd em { font-style: normal; color: var(--muted); margin-left: 6px; }
+      table.compare { width: 100%; border-collapse: collapse; font-size: 14px; }
+      table.compare th, table.compare td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); }
+      table.compare th { color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+      table.compare td:first-child { color: var(--muted); }
+      .yes { color: var(--accent); }
+      .no { color: #5b6675; }
+
+      footer.site { border-top: 1px solid var(--line); padding: 30px 0 44px; color: var(--muted); font-size: 13px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+      footer.site a { color: var(--muted); text-decoration: none; margin-right: 16px; }
+      footer.site a:hover { color: var(--text); }
+
+      @media (max-width: 860px) {
+        .hero { grid-template-columns: 1fr; padding-top: 48px; }
+        .grid { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="site">
+        <a class="brand" href="./"><span class="mark">S</span> Sensnap</a>
+        <nav class="top">
+          <a href="./app/">Editor</a>
+          <a href="./docs/">Docs</a>
+          <a href="https://github.com/" rel="noopener">GitHub</a>
+        </nav>
+      </header>
+
+      <main>
+        <div class="hero">
+          <div>
+            <span class="eyebrow">Free · MIT · local-first</span>
+            <h1>Label images at <span>keyboard speed</span>.</h1>
+            <p class="lede">
+              A browser annotation workspace for object detection, segmentation and classification.
+              Your images never leave your machine — and your work is never lost.
+              No install, no account, no upload.
+            </p>
+            <div class="cta">
+              <a class="btn btn-primary" href="./app/">Open the editor →</a>
+              <a class="btn btn-ghost" href="#why">Why Sensnap</a>
+            </div>
+            <p class="micro">Works offline after first load · Nothing to install · MIT licensed</p>
+          </div>
+
+          <div class="preview" aria-hidden="true">
+            <div class="preview-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+            <svg viewBox="0 0 520 340" width="100%" role="img" aria-label="Sensnap editor preview">
+              <rect width="520" height="340" fill="#0b0f14" />
+              <rect x="0" y="0" width="520" height="28" fill="#131922" />
+              <rect x="10" y="8" width="70" height="12" rx="3" fill="#243040" />
+              <rect x="200" y="8" width="120" height="12" rx="3" fill="#1b2432" />
+              <rect x="0" y="28" width="72" height="312" fill="#0e131a" />
+              <rect x="8" y="40" width="56" height="42" rx="5" fill="#182231" />
+              <rect x="8" y="90" width="56" height="42" rx="5" fill="#182231" />
+              <rect x="8" y="140" width="56" height="42" rx="5" fill="#22303f" stroke="#2af598" stroke-width="1.5" />
+              <rect x="72" y="28" width="376" height="312" fill="#0d1219" />
+              <rect x="150" y="90" width="230" height="170" rx="8" fill="#161f2b" stroke="#25324303" />
+              <rect x="176" y="118" width="86" height="64" rx="4" fill="none" stroke="#2af598" stroke-width="2" />
+              <rect x="176" y="118" width="86" height="64" rx="4" fill="rgba(42,245,152,0.08)" />
+              <polygon points="292,124 330,112 352,152 322,192 292,176" fill="rgba(0,158,253,0.14)" stroke="#009efd" stroke-width="2" />
+              <rect x="448" y="28" width="72" height="312" fill="#0e131a" />
+              <rect x="456" y="42" width="56" height="10" rx="3" fill="#22303f" />
+              <rect x="456" y="62" width="40" height="10" rx="3" fill="#1b2432" />
+              <rect x="456" y="82" width="48" height="10" rx="3" fill="#1b2432" />
+              <rect x="0" y="340" width="520" height="0" fill="none" />
+            </svg>
+          </div>
+        </div>
+
+        <section id="features">
+          <h2>Everything a dataset needs</h2>
+          <div class="grid">
+            <div class="card">
+              <span class="ico">⌨️</span>
+              <h3>Keyboard-first</h3>
+              <p>Classes on 1–9, arrows to change image, Enter to finish and advance. The mouse is optional, not required.</p>
+            </div>
+            <div class="card">
+              <span class="ico">💾</span>
+              <h3>Never lose work</h3>
+              <p>Autosave to IndexedDB with crash recovery. Undo and redo 200 steps deep, across images.</p>
+            </div>
+            <div class="card">
+              <span class="ico">🔒</span>
+              <h3>Truly local</h3>
+              <p>No upload, no account, no telemetry. Close the tab and the images are still on your disk.</p>
+            </div>
+            <div class="card">
+              <span class="ico">📦</span>
+              <h3>Lossless export</h3>
+              <p>COCO (bbox + segmentation), YOLO with data.yaml, Pascal VOC, CSV — with a manifest that travels with the labels.</p>
+            </div>
+            <div class="card">
+              <span class="ico">🔍</span>
+              <h3>Zoom that never interrupts</h3>
+              <p>Wheel-zoom mid-drag with the vertex glued to your cursor, plus a magnifier loupe for low-contrast edges.</p>
+            </div>
+            <div class="card">
+              <span class="ico">✅</span>
+              <h3>Real progress</h3>
+              <p>Per-image status — done, review, flagged, verified-empty — so negatives count as finished work.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="shortcuts">
+          <h2>The first six keys you'll learn</h2>
+          <div class="keys">
+            <span class="kbd">1–9<em>pick class</em></span>
+            <span class="kbd">← →<em>change image</em></span>
+            <span class="kbd">R<em>rectangle</em></span>
+            <span class="kbd">P<em>polygon</em></span>
+            <span class="kbd">Enter<em>done → next</em></span>
+            <span class="kbd">Ctrl Z<em>undo</em></span>
+          </div>
+        </section>
+
+        <section id="why">
+          <h2>Why not just use an older tool?</h2>
+          <table class="compare">
+            <thead>
+              <tr><th>Capability</th><th>Sensnap</th><th>Legacy web annotators</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Autosave &amp; crash recovery</td><td class="yes">Yes</td><td class="no">No — refresh deletes everything</td></tr>
+              <tr><td>Undo / redo</td><td class="yes">Yes, across images</td><td class="no">None</td></tr>
+              <tr><td>Class hotkeys</td><td class="yes">1–9</td><td class="no">Modifier + click</td></tr>
+              <tr><td>Verified-empty images</td><td class="yes">Yes</td><td class="no">Progress can never reach 100%</td></tr>
+              <tr><td>COCO bounding boxes</td><td class="yes">Yes</td><td class="no">Polygons only</td></tr>
+              <tr><td>YOLO class names file</td><td class="yes">Included</td><td class="no">Excluded</td></tr>
+              <tr><td>Images leave your machine</td><td class="yes">Never</td><td class="yes">Never</td></tr>
+            </tbody>
+          </table>
+        </section>
+      </main>
+
+      <footer class="site">
+        <div>
+          <a href="./app/">Editor</a>
+          <a href="./docs/">Documentation</a>
+          <a href="https://github.com/" rel="noopener">Source</a>
+          <a href="./privacy.html">Privacy</a>
+        </div>
+        <div>© <span id="y">2026</span> Sensnap · MIT · No cookies, no tracking</div>
+      </footer>
+    </div>
+    <script>document.getElementById('y').textContent = new Date().getFullYear()</script>
+  </body>
+</html>
